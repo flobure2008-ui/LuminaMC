@@ -83,9 +83,8 @@
     }
   },
   "dependencies": {
-    "adm-zip": "^0.5.16",
+    "adm-zip": "0.6.1",
     "lucide-react": "^0.475.0",
-    "minecraft-launcher-core": "^3.18.2",
     "skinview3d": "^3.4.2",
     "three": "^0.173.0"
   },
@@ -94,12 +93,29 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
-    "electron": "^34.2.0",
-    "electron-builder": "^25.1.8",
+    "electron": "42.11.18",
+    "electron-builder": "26.18.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "wait-on": "^8.0.2"
+  },
+  "overrides": {
+    "app-builder-lib@26.18.1": {
+      "minimatch": "11.0.1"
+    },
+    "@electron/universal@2.0.3": {
+      "minimatch": "11.0.1"
+    },
+    "glob@7.2.3": {
+      "minimatch": "3.1.5"
+    },
+    "dir-compare@4.2.0": {
+      "minimatch": "3.1.5"
+    },
+    "filelist@1.0.6": {
+      "minimatch": "5.1.9"
+    }
   }
 }

@@ -6,7 +6,6 @@ const https = require('https');
 const http = require('http');
 const { execFile, spawn } = require('child_process');
 const AdmZip = require('adm-zip');
-const { Client } = require('minecraft-launcher-core');
 
 // Fix Windows Chromium disk/GPU cache lock errors ("Unable to move the cache: Accès refusé (0x5)")
 // Preserve permanent userData path BEFORE redirecting volatile Chromium sessionData cache
