@@ -29,7 +29,13 @@ const DEFAULT_ALEX_SKIN =
 export const isElectron = () => Boolean(window.luminaAPI);
 
 // Browser fallback state when previewed outside Electron
-const browserState = {
+const browserState: {
+  settings: LauncherSettings;
+  accounts: Account[];
+  activeAccountId: string;
+  wardrobe: WardrobeSkin[];
+  instances: MinecraftInstance[];
+} = {
   settings: {
     minRamMb: 2048,
     maxRamMb: 4096,
