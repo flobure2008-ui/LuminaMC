@@ -6,6 +6,7 @@ const https = require('https');
 const http = require('http');
 const { execFile, spawn } = require('child_process');
 const AdmZip = require('adm-zip');
+const { resolveContainedPath } = require('./path-utils.cjs');
 
 // Fix Windows Chromium disk/GPU cache lock errors ("Unable to move the cache: Accès refusé (0x5)")
 // Preserve permanent userData path BEFORE redirecting volatile Chromium sessionData cache
@@ -1412,7 +1413,7 @@ ipcMain.handle('catalog:install', async (_e, params) => {
     versionNumber = chosenVer.version_number || chosenVer.name || '';
   }
 
-  const destFilePath = path.join(destDir, fileName);
+  const destFilePath = resolveContainedPath(destDir, fileName);
 
   sendToRenderer('catalog:progress', {
     projectId: item.id,
@@ -1438,7 +1439,9 @@ ipcMain.handle('catalog:install', async (_e, params) => {
         if (d.isDirectory()) {
           const wDp = path.join(savesDir, d.name, 'datapacks');
           fs.mkdirSync(wDp, { recursive: true });
-          fs.copyFileSync(destFilePath, path.join(wDp, fileName));
+          const worldDatapackPath = resolveContainedPath(wDp, path.relative(destDir, destFilePath));
+          fs.mkdirSync(path.dirname(worldDatapackPath), { recursive: true });
+          fs.copyFileSync(destFilePath, worldDatapackPath);
         }
       }
     }
@@ -1565,7 +1568,7 @@ async function extractAndCreateModpackInstance(archivePath, catalogItem = null) 
       relPath = entryName.slice('client-overrides/'.length);
     }
     if (relPath) {
-      const targetPath = path.join(instDir, relPath);
+      const targetPath = resolveContainedPath(instDir, relPath);
       if (entry.isDirectory) {
         fs.mkdirSync(targetPath, { recursive: true });
       } else {
@@ -1587,7 +1590,7 @@ async function extractAndCreateModpackInstance(archivePath, catalogItem = null) 
       batch.map(async (f) => {
         const url = f.downloads?.[0];
         if (!url) return;
-        const target = path.join(instDir, f.path);
+        const target = resolveContainedPath(instDir, f.path);
         try {
           await downloadFile(url, target);
         } catch (err) {
