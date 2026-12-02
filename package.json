@@ -89,10 +89,12 @@
       "maintainer": "LuminaMC Team <contact@luminamc.app>",
       "vendor": "LuminaMC",
       "desktop": {
-        "Name": "LuminaMC",
-        "GenericName": "Minecraft Launcher",
-        "StartupWMClass": "LuminaMC",
-        "Keywords": "Minecraft;Launcher;Mods;Shaders;Modrinth;CurseForge;"
+        "entry": {
+          "Name": "LuminaMC",
+          "GenericName": "Minecraft Launcher",
+          "StartupWMClass": "LuminaMC",
+          "Keywords": "Minecraft;Launcher;Mods;Shaders;Modrinth;CurseForge;"
+        }
       },
       "target": [
         {
@@ -189,10 +191,10 @@
   },
   "overrides": {
     "app-builder-lib@26.18.1": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10"
     },
     "@electron/universal@2.0.3": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10"
     },
     "glob@7.2.3": {
       "minimatch": "3.1.5"
@@ -202,6 +204,7 @@
     },
     "filelist@1.0.6": {
       "minimatch": "5.1.9"
-    }
+    },
+    "tar": "8.1.0"
   }
 }
