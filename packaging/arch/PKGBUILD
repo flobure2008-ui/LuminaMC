@@ -1,0 +1,73 @@
+# Maintainer: LuminaMC Team <contact@luminamc.app>
+pkgname=luminamc
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Launcher Minecraft Multiversion Minimaliste & Glassmorphisme (Mods, Shaders, Resource Packs, Datapacks, Modpacks, Skin 3D, Auth Microsoft)"
+arch=('x86_64')
+url="https://github.com/flobure2008-ui/LuminaMC"
+license=('MIT')
+depends=(
+  'gtk3'
+  'libnotify'
+  'nss'
+  'libxss'
+  'libxtst'
+  'xdg-utils'
+  'at-spi2-core'
+  'util-linux-libs'
+  'libsecret'
+  'tar'
+)
+makedepends=(
+  'nodejs>=18'
+  'npm'
+  'git'
+)
+optdepends=(
+  'jre8-openjdk: Support Minecraft Legacy 1.0 - 1.16.5 (ou téléchargement auto Adoptium intégré)'
+  'jre17-openjdk: Support Minecraft 1.17 - 1.20.4 (ou téléchargement auto Adoptium intégré)'
+  'jre21-openjdk: Support Minecraft 1.20.5 - 1.21.x (ou téléchargement auto Adoptium intégré)'
+  'jre-openjdk: Support Minecraft 26.x+ avec Java 25 (ou téléchargement auto Adoptium intégré)'
+)
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "${srcdir}/LuminaMC-${pkgver}"
+  npm ci
+  npm run build
+  npx electron-builder --linux dir
+}
+
+package() {
+  cd "${srcdir}/LuminaMC-${pkgver}"
+
+  install -dm755 "${pkgdir}/opt/LuminaMC"
+  cp -r release/linux-unpacked/* "${pkgdir}/opt/LuminaMC/"
+
+  install -dm755 "${pkgdir}/usr/bin"
+  cat << 'EOF' > "${pkgdir}/usr/bin/luminamc"
+#!/usr/bin/env sh
+exec /opt/LuminaMC/luminamc "$@"
+EOF
+  chmod 755 "${pkgdir}/usr/bin/luminamc"
+
+  install -Dm644 "assets/icon.png" "${pkgdir}/usr/share/icons/hicolor/512x512/apps/luminamc.png"
+  install -Dm644 "public/icon.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/luminamc.svg"
+
+  install -dm755 "${pkgdir}/usr/share/applications"
+  cat << 'EOF' > "${pkgdir}/usr/share/applications/luminamc.desktop"
+[Desktop Entry]
+Name=LuminaMC
+GenericName=Minecraft Launcher
+Comment=Launcher Minecraft Multiversion Minimaliste & Glassmorphisme
+Exec=/usr/bin/luminamc %U
+Icon=luminamc
+Type=Application
+Categories=Game;
+StartupWMClass=LuminaMC
+Keywords=Minecraft;Launcher;Mods;Shaders;Modrinth;CurseForge;
+EOF
+
+  install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

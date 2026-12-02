@@ -3,7 +3,12 @@
   "productName": "LuminaMC",
   "version": "1.0.0",
   "description": "Launcher Minecraft Multiversion Minimaliste & Glassmorphisme (Mods, Shaders, Resource Packs, Datapacks, Modpacks, Modrinth & CurseForge, Skins 3D, Microsoft Auth)",
-  "author": "LuminaMC Team",
+  "homepage": "https://github.com/flobure2008-ui/LuminaMC",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/flobure2008-ui/LuminaMC.git"
+  },
+  "author": "LuminaMC Team <contact@luminamc.app>",
   "license": "MIT",
   "main": "electron/main.cjs",
   "scripts": {
@@ -14,6 +19,8 @@
     "start": "electron . --disable-gpu-shader-disk-cache --disable-gpu-program-cache --disable-http-cache --log-level=3",
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder --win",
+    "dist:linux": "npm run build && electron-builder --linux",
+    "dist:linux-all": "npm run build && electron-builder --linux AppImage deb pacman rpm tar.gz",
     "dist:all": "npm run build && electron-builder -mwl"
   },
   "build": {
@@ -74,12 +81,91 @@
       ]
     },
     "linux": {
+      "executableName": "luminamc",
       "icon": "assets/icon.png",
       "category": "Game",
+      "synopsis": "Launcher Minecraft Multiversion Minimaliste & Glassmorphisme",
+      "description": "Launcher Minecraft Multiversion (1.0 à 26.3+) avec gestion Modrinth & CurseForge, Shaders, Resource Packs, Datapacks, Modpacks, Skin 3D et Auth Microsoft.",
+      "maintainer": "LuminaMC Team <contact@luminamc.app>",
+      "vendor": "LuminaMC",
+      "desktop": {
+        "Name": "LuminaMC",
+        "GenericName": "Minecraft Launcher",
+        "StartupWMClass": "LuminaMC",
+        "Keywords": "Minecraft;Launcher;Mods;Shaders;Modrinth;CurseForge;"
+      },
       "target": [
-        "AppImage",
-        "deb"
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "pacman",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
+    },
+    "deb": {
+      "packageName": "luminamc",
+      "priority": "optional",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0"
+      ]
+    },
+    "pacman": {
+      "packageName": "luminamc",
+      "depends": [
+        "gtk3",
+        "libnotify",
+        "nss",
+        "libxss",
+        "libxtst",
+        "xdg-utils",
+        "at-spi2-core",
+        "util-linux-libs",
+        "libsecret"
+      ]
+    },
+    "rpm": {
+      "packageName": "luminamc",
+      "depends": [
+        "gtk3",
+        "libnotify",
+        "nss",
+        "libXScrnSaver",
+        "libXtst",
+        "xdg-utils",
+        "at-spi2-core",
+        "libuuid",
+        "libsecret"
+      ]
+    },
+    "appImage": {
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
     }
   },
   "dependencies": {

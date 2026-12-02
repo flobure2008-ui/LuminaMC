@@ -832,8 +832,8 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                   className="btn btn-glass"
                   onClick={async () => {
                     const p = await launcherBridge.selectFile({
-                      title: 'Choisir java.exe ou javaw.exe',
-                      filters: [{ name: 'Java Executable', extensions: ['exe'] }],
+                      title: 'Choisir le binaire Java (java / java.exe / javaw.exe)',
+                      filters: [{ name: 'Tous les fichiers / Binaires Java', extensions: ['*'] }],
                     });
                     if (p) setEditJavaPath(p);
                   }}

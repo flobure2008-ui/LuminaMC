@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const https = require('https');
 const http = require('http');
@@ -12,17 +13,17 @@ const { Client } = require('minecraft-launcher-core');
 // Preserve permanent userData path BEFORE redirecting volatile Chromium sessionData cache
 const PERMANENT_USER_DATA_DIR = app.getPath('userData');
 try {
-  const volatileSessionDir = path.join(app.getPath('temp'), 'LuminaMC-Chromium-Session', `pid-${process.pid}`);
-  fs.mkdirSync(volatileSessionDir, { recursive: true });
-  app.setPath('sessionData', volatileSessionDir);
-  app.commandLine.appendSwitch('disk-cache-dir', path.join(volatileSessionDir, 'http-cache'));
-  app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
-  app.commandLine.appendSwitch('disable-gpu-program-cache');
-  app.commandLine.appendSwitch('disable-http-cache');
-  app.commandLine.appendSwitch('log-level', '3');
   if (process.platform === 'win32') {
+    const volatileSessionDir = path.join(app.getPath('temp'), 'LuminaMC-Chromium-Session', `pid-${process.pid}`);
+    fs.mkdirSync(volatileSessionDir, { recursive: true });
+    app.setPath('sessionData', volatileSessionDir);
+    app.commandLine.appendSwitch('disk-cache-dir', path.join(volatileSessionDir, 'http-cache'));
+    app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
+    app.commandLine.appendSwitch('disable-gpu-program-cache');
+    app.commandLine.appendSwitch('disable-http-cache');
     app.setAppUserModelId('com.luminamc.launcher');
   }
+  app.commandLine.appendSwitch('log-level', '3');
 } catch {}
 
 let mainWindow = null;
@@ -410,7 +411,18 @@ function createWindow() {
 
   const icoPath = path.join(__dirname, '..', 'assets', 'icon.ico');
   const pngPath = path.join(__dirname, '..', 'assets', 'icon.png');
-  const resolvedIcon = fs.existsSync(icoPath) ? icoPath : fs.existsSync(pngPath) ? pngPath : undefined;
+  const resolvedIcon =
+    process.platform === 'win32'
+      ? fs.existsSync(icoPath)
+        ? icoPath
+        : fs.existsSync(pngPath)
+          ? pngPath
+          : undefined
+      : fs.existsSync(pngPath)
+        ? pngPath
+        : fs.existsSync(icoPath)
+          ? icoPath
+          : undefined;
 
   mainWindow = new BrowserWindow({
     width: 1360,
@@ -1656,6 +1668,18 @@ ipcMain.handle('instance:importModpackFile', async () => {
 // JAVA DETECTION & ADOPTIUM AUTO-INSTALLER
 // ============================================================================
 
+function getJavaBinaryName() {
+  return process.platform === 'win32' ? 'java.exe' : 'java';
+}
+
+function getAdoptiumTarget() {
+  const osName =
+    process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux';
+  const arch = process.arch === 'arm64' ? 'aarch64' : 'x64';
+  const ext = process.platform === 'win32' ? 'zip' : 'tar.gz';
+  return { osName, arch, ext };
+}
+
 function checkJavaExecutable(javaExePath) {
   return new Promise((resolve) => {
     if (!javaExePath || (javaExePath !== 'java' && !fs.existsSync(javaExePath))) {
@@ -1683,56 +1707,161 @@ function checkJavaExecutable(javaExePath) {
 }
 
 async function detectAllJavaRuntimes() {
+  const javaBin = getJavaBinaryName();
   const candidates = new Set(['java']);
 
   // Check LuminaMC managed runtimes
   const runtimesDir = getRuntimesDir();
   if (fs.existsSync(runtimesDir)) {
     const walkJava = (dir, depth = 0) => {
-      if (depth > 3) return;
+      if (depth > 4) return;
       try {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
           const full = path.join(dir, entry.name);
           if (entry.isDirectory()) walkJava(full, depth + 1);
-          else if (entry.name.toLowerCase() === 'java.exe') candidates.add(full);
+          else if (
+            entry.name.toLowerCase() === javaBin &&
+            path.basename(path.dirname(full)).toLowerCase() === 'bin'
+          ) {
+            candidates.add(full);
+          }
         }
       } catch {}
     };
     walkJava(runtimesDir);
   }
 
-  // Common Windows Java directories
-  const programFiles = [
-    process.env['ProgramFiles'],
-    process.env['ProgramFiles(x86)'],
-    process.env['LOCALAPPDATA'] ? path.join(process.env['LOCALAPPDATA'], 'Programs') : null,
-  ].filter(Boolean);
+  if (process.platform === 'win32') {
+    // Common Windows Java directories
+    const programFiles = [
+      process.env['ProgramFiles'],
+      process.env['ProgramFiles(x86)'],
+      process.env['LOCALAPPDATA'] ? path.join(process.env['LOCALAPPDATA'], 'Programs') : null,
+    ].filter(Boolean);
 
-  const vendorDirs = ['Eclipse Adoptium', 'Java', 'Microsoft', 'Zulu', 'BellSoft'];
-  for (const pf of programFiles) {
-    for (const vendor of vendorDirs) {
-      const vPath = path.join(pf, vendor);
-      if (fs.existsSync(vPath)) {
-        try {
-          for (const sub of fs.readdirSync(vPath)) {
-            const exe = path.join(vPath, sub, 'bin', 'java.exe');
+    const vendorDirs = ['Eclipse Adoptium', 'Java', 'Microsoft', 'Zulu', 'BellSoft'];
+    for (const pf of programFiles) {
+      for (const vendor of vendorDirs) {
+        const vPath = path.join(pf, vendor);
+        if (fs.existsSync(vPath)) {
+          try {
+            for (const sub of fs.readdirSync(vPath)) {
+              const exe = path.join(vPath, sub, 'bin', javaBin);
+              if (fs.existsSync(exe)) candidates.add(exe);
+            }
+          } catch {}
+        }
+      }
+    }
+  } else if (process.platform === 'darwin') {
+    const macRoots = [
+      '/Library/Java/JavaVirtualMachines',
+      path.join(os.homedir(), 'Library', 'Java', 'JavaVirtualMachines'),
+      path.join(os.homedir(), '.sdkman', 'candidates', 'java'),
+      '/opt/homebrew/opt',
+      '/usr/local/opt',
+    ];
+    for (const root of macRoots) {
+      if (!fs.existsSync(root)) continue;
+      try {
+        for (const sub of fs.readdirSync(root)) {
+          for (const exe of [
+            path.join(root, sub, 'Contents', 'Home', 'bin', 'java'),
+            path.join(root, sub, 'bin', 'java'),
+          ]) {
             if (fs.existsSync(exe)) candidates.add(exe);
           }
-        } catch {}
-      }
+        }
+      } catch {}
+    }
+  } else {
+    // Common Linux Java directories (Debian/Ubuntu, Arch, Fedora, SDKMAN, JetBrains)
+    const linuxJvmRoots = [
+      '/usr/lib/jvm',
+      '/usr/lib64/jvm',
+      '/usr/java',
+      '/opt/java',
+      '/opt/jdk',
+      path.join(os.homedir(), '.sdkman', 'candidates', 'java'),
+      path.join(os.homedir(), '.jdks'),
+    ];
+    for (const root of linuxJvmRoots) {
+      if (!fs.existsSync(root)) continue;
+      try {
+        for (const sub of fs.readdirSync(root)) {
+          const exe = path.join(root, sub, 'bin', 'java');
+          if (fs.existsSync(exe)) candidates.add(exe);
+        }
+      } catch {}
     }
   }
 
   if (process.env.JAVA_HOME) {
-    candidates.add(path.join(process.env.JAVA_HOME, 'bin', 'java.exe'));
+    candidates.add(path.join(process.env.JAVA_HOME, 'bin', javaBin));
   }
 
   const results = [];
+  const seenCanonical = new Set();
   for (const c of candidates) {
+    let canonical = c;
+    try {
+      if (c !== 'java' && fs.existsSync(c)) {
+        canonical = fs.realpathSync(c);
+      }
+    } catch {}
+    if (seenCanonical.has(canonical)) continue;
     const info = await checkJavaExecutable(c);
-    if (info) results.push(info);
+    if (info) {
+      seenCanonical.add(canonical);
+      results.push(info);
+    }
   }
   return results;
+}
+
+async function installAdoptiumJavaRuntime(major, onProgress) {
+  const { osName, arch, ext } = getAdoptiumTarget();
+  const apiUrl = `https://api.adoptium.net/v3/binary/latest/${major}/ga/${osName}/${arch}/jre/hotspot/normal/eclipse?project=jdk`;
+  const archivePath = path.join(getRuntimesDir(), `temurin-jre-${major}.${ext}`);
+  const extractDir = path.join(getRuntimesDir(), `jre-${major}`);
+
+  await downloadFile(apiUrl, archivePath, onProgress);
+
+  if (fs.existsSync(extractDir)) {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+  fs.mkdirSync(extractDir, { recursive: true });
+
+  if (ext === 'zip') {
+    new AdmZip(archivePath).extractAllTo(extractDir, true);
+  } else {
+    await new Promise((resolve, reject) => {
+      execFile('tar', ['-xzf', archivePath, '-C', extractDir], { timeout: 120000 }, (err) => {
+        if (err) reject(new Error(`Erreur extraction tar.gz Java ${major}: ${err.message}`));
+        else resolve();
+      });
+    });
+    // Ensure executable permissions on Linux/macOS Java binaries
+    const ensureExecutable = (dir, depth = 0) => {
+      if (depth > 4) return;
+      try {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) ensureExecutable(full, depth + 1);
+          else if (path.basename(path.dirname(full)) === 'bin') {
+            try {
+              fs.chmodSync(full, 0o755);
+            } catch {}
+          }
+        }
+      } catch {}
+    };
+    ensureExecutable(extractDir);
+  }
+
+  try {
+    fs.unlinkSync(archivePath);
+  } catch {}
 }
 
 ipcMain.handle('java:detect', async () => {
@@ -1741,9 +1870,6 @@ ipcMain.handle('java:detect', async () => {
 
 ipcMain.handle('java:install', async (_e, majorVersion = 21) => {
   const major = Number(majorVersion) || 21;
-  const apiUrl = `https://api.adoptium.net/v3/binary/latest/${major}/ga/windows/x64/jre/hotspot/normal/eclipse?project=jdk`;
-  const zipPath = path.join(getRuntimesDir(), `temurin-jre-${major}.zip`);
-  const extractDir = path.join(getRuntimesDir(), `jre-${major}`);
 
   sendToRenderer('java:progress', {
     major,
@@ -1752,7 +1878,7 @@ ipcMain.handle('java:install', async (_e, majorVersion = 21) => {
     message: `Téléchargement de Eclipse Temurin JRE ${major}...`,
   });
 
-  await downloadFile(apiUrl, zipPath, (prog) => {
+  await installAdoptiumJavaRuntime(major, (prog) => {
     sendToRenderer('java:progress', {
       major,
       status: 'downloading',
@@ -1767,17 +1893,6 @@ ipcMain.handle('java:install', async (_e, majorVersion = 21) => {
     percent: 95,
     message: `Extraction de Java ${major}...`,
   });
-
-  if (fs.existsSync(extractDir)) {
-    fs.rmSync(extractDir, { recursive: true, force: true });
-  }
-  fs.mkdirSync(extractDir, { recursive: true });
-
-  const zip = new AdmZip(zipPath);
-  zip.extractAllTo(extractDir, true);
-  try {
-    fs.unlinkSync(zipPath);
-  } catch {}
 
   sendToRenderer('java:progress', {
     major,
@@ -1843,17 +1958,29 @@ function getRequiredJavaMajor(mcVersion, versionJson = null) {
   return 21;
 }
 
-function isRuleListAllowedOnWindows(rules, features = {}) {
+function getMinecraftOsName() {
+  if (process.platform === 'win32') return 'windows';
+  if (process.platform === 'darwin') return 'osx';
+  return 'linux';
+}
+
+function getMinecraftArchAliases() {
+  return process.arch === 'arm64' ? ['arm64', 'aarch64'] : ['x64', 'amd64', 'x86_64'];
+}
+
+function isRuleListAllowedForOs(rules, features = {}) {
   if (!rules || !Array.isArray(rules) || rules.length === 0) return true;
+  const currentOs = getMinecraftOsName();
+  const archAliases = getMinecraftArchAliases();
   let allowed = false;
   for (const rule of rules) {
     const actionAllow = rule.action === 'allow';
     let matches = true;
     if (rule.os) {
-      if (rule.os.name && rule.os.name !== 'windows') {
+      if (rule.os.name && rule.os.name !== currentOs) {
         matches = false;
       }
-      if (rule.os.arch && rule.os.arch !== 'x64' && rule.os.arch !== 'amd64') {
+      if (rule.os.arch && !archAliases.includes(String(rule.os.arch).toLowerCase())) {
         matches = false;
       }
     }
@@ -1871,8 +1998,8 @@ function isRuleListAllowedOnWindows(rules, features = {}) {
   return allowed;
 }
 
-function isLibAllowedOnWindows(lib) {
-  return isRuleListAllowedOnWindows(lib.rules);
+function isLibAllowedForOs(lib) {
+  return isRuleListAllowedForOs(lib.rules);
 }
 
 function mavenCoordinateToPath(coord) {
@@ -1897,9 +2024,16 @@ function mavenCoordinateToPath(coord) {
   };
 }
 
+function isNativeArtifactForCurrentOs(relPath, libName = '') {
+  const combined = `${relPath} ${libName}`.toLowerCase();
+  if (process.platform === 'win32') return combined.includes('natives-windows');
+  if (process.platform === 'darwin') return combined.includes('natives-macos') || combined.includes('natives-osx');
+  return combined.includes('natives-linux');
+}
+
 function resolveLibraryArtifacts(lib, defaultRepo = 'https://libraries.minecraft.net/') {
   const results = [];
-  if (!lib || !isLibAllowedOnWindows(lib)) return results;
+  if (!lib || !isLibAllowedForOs(lib)) return results;
 
   const coordInfo = lib.name ? mavenCoordinateToPath(lib.name) : null;
 
@@ -1913,7 +2047,7 @@ function resolveLibraryArtifacts(lib, defaultRepo = 'https://libraries.minecraft
       groupKey: coordInfo ? coordInfo.groupKey : relPath,
       relPath,
       url,
-      isNative: relPath.includes('natives-windows') || (lib.name && lib.name.includes(':natives-windows')),
+      isNative: isNativeArtifactForCurrentOs(relPath, lib.name || ''),
     });
   } else if (!lib.downloads && coordInfo) {
     const baseUrl = (lib.url || defaultRepo).replace(/\/?$/, '/');
@@ -1921,28 +2055,56 @@ function resolveLibraryArtifacts(lib, defaultRepo = 'https://libraries.minecraft
       groupKey: coordInfo.groupKey,
       relPath: coordInfo.relPath,
       url: `${baseUrl}${coordInfo.relPath}`,
-      isNative: coordInfo.relPath.includes('natives-windows'),
+      isNative: isNativeArtifactForCurrentOs(coordInfo.relPath, lib.name || ''),
     });
   }
 
-  // 2. Legacy classifiers (natives-windows)
+  // 2. Legacy classifiers (natives-windows / natives-linux / natives-osx)
   const classifiers = lib.downloads && lib.downloads.classifiers;
   if (classifiers) {
-    const winNative =
-      classifiers['natives-windows'] ||
-      classifiers['natives-windows-64'] ||
-      (lib.natives && lib.natives.windows && classifiers[lib.natives.windows.replace('${arch}', '64')]);
-    if (winNative && winNative.path && winNative.url) {
+    const mcOs = getMinecraftOsName();
+    const archBit = process.arch === 'arm64' ? 'arm64' : '64';
+    const nativeTemplate = lib.natives && lib.natives[mcOs];
+    const templateKey = nativeTemplate ? nativeTemplate.replace('${arch}', archBit) : null;
+
+    let nativeEntry = templateKey ? classifiers[templateKey] : null;
+    if (!nativeEntry) {
+      if (mcOs === 'windows') {
+        nativeEntry =
+          process.arch === 'arm64'
+            ? classifiers['natives-windows-arm64'] || classifiers['natives-windows']
+            : classifiers['natives-windows'] || classifiers['natives-windows-64'];
+      } else if (mcOs === 'linux') {
+        nativeEntry =
+          process.arch === 'arm64'
+            ? classifiers['natives-linux-arm64'] || classifiers['natives-linux']
+            : classifiers['natives-linux'] || classifiers['natives-linux-64'];
+      } else {
+        nativeEntry =
+          process.arch === 'arm64'
+            ? classifiers['natives-macos-arm64'] || classifiers['natives-osx-arm64'] || classifiers['natives-osx']
+            : classifiers['natives-macos'] || classifiers['natives-osx'];
+      }
+    }
+
+    if (nativeEntry && nativeEntry.path && nativeEntry.url) {
       results.push({
-        groupKey: `${lib.name || 'native'}:classifier-windows`,
-        relPath: winNative.path,
-        url: winNative.url,
+        groupKey: `${lib.name || 'native'}:classifier-${mcOs}`,
+        relPath: nativeEntry.path,
+        url: nativeEntry.url,
         isNative: true,
       });
     }
   }
 
   return results;
+}
+
+function isNativeLibraryFile(fileName) {
+  const lower = fileName.toLowerCase();
+  if (process.platform === 'win32') return lower.endsWith('.dll');
+  if (process.platform === 'darwin') return lower.endsWith('.dylib') || lower.endsWith('.jnilib');
+  return /\.so(\.\d+)*$/i.test(lower);
 }
 
 function ensureNativesLayoutAndExtract(nativesDir, nativeJarPaths = []) {
@@ -1958,23 +2120,33 @@ function ensureNativesLayoutAndExtract(nativesDir, nativeJarPaths = []) {
     try {
       const zip = new AdmZip(jarPath);
       for (const entry of zip.getEntries()) {
-        if (!entry.isDirectory && entry.entryName.toLowerCase().endsWith('.dll')) {
-          const dllName = path.basename(entry.entryName);
+        if (!entry.isDirectory && isNativeLibraryFile(entry.entryName)) {
+          const libName = path.basename(entry.entryName);
           const data = entry.getData();
-          const outRoot = path.join(nativesDir, dllName);
-          const outJava = path.join(nativesDir, 'java', dllName);
-          if (!fs.existsSync(outRoot)) fs.writeFileSync(outRoot, data);
-          if (!fs.existsSync(outJava)) fs.writeFileSync(outJava, data);
+          const outRoot = path.join(nativesDir, libName);
+          const outJava = path.join(nativesDir, 'java', libName);
+          if (!fs.existsSync(outRoot)) {
+            fs.writeFileSync(outRoot, data);
+            if (process.platform !== 'win32') {
+              try { fs.chmodSync(outRoot, 0o755); } catch {}
+            }
+          }
+          if (!fs.existsSync(outJava)) {
+            fs.writeFileSync(outJava, data);
+            if (process.platform !== 'win32') {
+              try { fs.chmodSync(outJava, 0o755); } catch {}
+            }
+          }
         }
       }
     } catch {}
   }
 
-  // Also sync any existing .dll files in nativesDir into nativesDir/java for already-installed instances
+  // Also sync any existing native library files in nativesDir into nativesDir/java for already-installed instances
   try {
     const rootFiles = fs.readdirSync(nativesDir, { withFileTypes: true });
     for (const f of rootFiles) {
-      if (f.isFile() && f.name.toLowerCase().endsWith('.dll')) {
+      if (f.isFile() && isNativeLibraryFile(f.name)) {
         const src = path.join(nativesDir, f.name);
         const dst = path.join(nativesDir, 'java', f.name);
         if (!fs.existsSync(dst)) {
@@ -2135,11 +2307,7 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
   });
 
   const major = requiredMajor;
-  const apiUrl = `https://api.adoptium.net/v3/binary/latest/${major}/ga/windows/x64/jre/hotspot/normal/eclipse?project=jdk`;
-  const zipPath = path.join(getRuntimesDir(), `temurin-jre-${major}.zip`);
-  const extractDir = path.join(getRuntimesDir(), `jre-${major}`);
-
-  await downloadFile(apiUrl, zipPath, (prog) => {
+  await installAdoptiumJavaRuntime(major, (prog) => {
     sendToRenderer('game:progress', {
       instanceId,
       type: `Java ${major} (Adoptium)`,
@@ -2148,13 +2316,6 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
       percent: prog.percent,
     });
   });
-
-  if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
-  fs.mkdirSync(extractDir, { recursive: true });
-  new AdmZip(zipPath).extractAllTo(extractDir, true);
-  try {
-    fs.unlinkSync(zipPath);
-  } catch {}
 
   const refreshed = await detectAllJavaRuntimes();
   const found =
@@ -2680,7 +2841,7 @@ ipcMain.handle('game:launch', async (_e, instanceId) => {
   addLibsToClasspath(versionJson.libraries, 'https://libraries.minecraft.net/');
   classpathJars.push(versionJarPath);
 
-  const cpSeparator = ';';
+  const cpSeparator = path.delimiter;
   const classpathString = classpathJars.join(cpSeparator);
 
   const minRam = instance.minRamMb || 2048;
@@ -2707,7 +2868,7 @@ ipcMain.handle('game:launch', async (_e, instanceId) => {
       if (typeof item === 'string') {
         out.push(item);
       } else if (item && typeof item === 'object') {
-        if (!isRuleListAllowedOnWindows(item.rules)) continue;
+        if (!isRuleListAllowedForOs(item.rules)) continue;
         const vals = Array.isArray(item.value) ? item.value : [item.value];
         for (const v of vals) {
           if (typeof v === 'string') out.push(v);

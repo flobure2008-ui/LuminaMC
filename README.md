@@ -72,14 +72,51 @@ npm start
 
 ---
 
-## 📦 Générer l'Installateur Windows (`.exe`)
+## 📦 Générer les Installateurs (Windows & Linux)
 
+### Windows (`.exe`)
 Pour compiler l'application et générer l'installateur **NSIS (`LuminaMC Setup 1.0.0.exe`)** ainsi que la version **Portable (`LuminaMC-Portable-1.0.0.exe`)** dans le dossier `release/` :
 
 ```bash
 npm run dist
 ```
 *(Ou double-cliquez sur `Construire-Installateur.bat`).*
+
+### Linux (Debian / Ubuntu, Arch Linux, Fedora, AppImage)
+Pour générer les paquets Linux dans `release/` (`.deb`, `.pacman`, `.AppImage`, `.tar.gz`, et `.rpm` si `rpmbuild` est installé) :
+
+```bash
+chmod +x Construire-Linux.sh
+./Construire-Linux.sh
+# ou directement :
+npm run dist:linux
+```
+
+#### Installer un paquet Linux :
+- **Debian / Ubuntu / Linux Mint / Pop!_OS (`.deb`)** :
+  ```bash
+  sudo apt install ./release/lumina-mc-launcher_1.0.0_amd64.deb
+  ```
+- **Arch Linux / Manjaro / EndeavourOS / CachyOS (`.pacman` ou `PKGBUILD`)** :
+  ```bash
+  sudo pacman -U ./release/lumina-mc-launcher-1.0.0.pacman
+  # Ou via le PKGBUILD :
+  cd packaging/arch && makepkg -si
+  ```
+- **AppImage (Universel, toutes distributions)** :
+  ```bash
+  chmod +x ./release/LuminaMC-1.0.0-x86_64.AppImage
+  ./release/LuminaMC-1.0.0-x86_64.AppImage
+  ```
+- **Archive portable (`.tar.gz`)** :
+  ```bash
+  tar -xzf ./release/lumina-mc-launcher-1.0.0.tar.gz
+  ./lumina-mc-launcher-1.0.0/luminamc
+  ```
+- **Fedora / openSUSE / RHEL (`.rpm` via GitHub Releases / CI)** :
+  ```bash
+  sudo dnf install ./release/lumina-mc-launcher-1.0.0.x86_64.rpm
+  ```
 
 ---
 
