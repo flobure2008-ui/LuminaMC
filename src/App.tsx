@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Box,
   Check,
@@ -38,13 +38,27 @@ import {
   WardrobeSkin,
 } from './types/launcher';
 import { launcherBridge } from './services/bridge';
-import { CreateInstanceModal } from './components/CreateInstanceModal';
-import { InstanceDetailView } from './components/InstanceDetailView';
-import { CatalogExplorerView } from './components/CatalogExplorerView';
-import { SkinManagerView } from './components/SkinManagerView';
-import { AccountsView } from './components/AccountsView';
-import { ConsoleLogsView } from './components/ConsoleLogsView';
-import { SettingsView } from './components/SettingsView';
+const SkinManagerView = lazy(() =>
+  import('./components/SkinManagerView').then((module) => ({ default: module.SkinManagerView }))
+);
+const InstanceDetailView = lazy(() =>
+  import('./components/InstanceDetailView').then((module) => ({ default: module.InstanceDetailView }))
+);
+const CreateInstanceModal = lazy(() =>
+  import('./components/CreateInstanceModal').then((module) => ({ default: module.CreateInstanceModal }))
+);
+const CatalogExplorerView = lazy(() =>
+  import('./components/CatalogExplorerView').then((module) => ({ default: module.CatalogExplorerView }))
+);
+const AccountsView = lazy(() =>
+  import('./components/AccountsView').then((module) => ({ default: module.AccountsView }))
+);
+const ConsoleLogsView = lazy(() =>
+  import('./components/ConsoleLogsView').then((module) => ({ default: module.ConsoleLogsView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((module) => ({ default: module.SettingsView }))
+);
 
 type NavTab = 'home' | 'instances' | 'explore' | 'skins' | 'accounts' | 'console' | 'settings';
 
@@ -943,17 +957,19 @@ export const App: React.FC = () => {
             {activeNav === 'instances' && (
               <>
                 {inspectingInstance ? (
-                  <InstanceDetailView
-                    instance={inspectingInstance}
-                    isRunning={isInstanceRunning(inspectingInstance.id)}
-                    isInstalling={isInstanceInstalling(inspectingInstance.id)}
-                    onBack={() => setInspectingInstanceId(null)}
-                    onInstall={handleInstall}
-                    onLaunch={handleLaunch}
-                    onStop={handleStop}
-                    onInstancesUpdated={setInstances}
-                    onOpenExplorerFor={openExplorerFor}
-                  />
+                  <Suspense fallback={<div role="status">Chargement des détails de l’instance…</div>}>
+                    <InstanceDetailView
+                      instance={inspectingInstance}
+                      isRunning={isInstanceRunning(inspectingInstance.id)}
+                      isInstalling={isInstanceInstalling(inspectingInstance.id)}
+                      onBack={() => setInspectingInstanceId(null)}
+                      onInstall={handleInstall}
+                      onLaunch={handleLaunch}
+                      onStop={handleStop}
+                      onInstancesUpdated={setInstances}
+                      onOpenExplorerFor={openExplorerFor}
+                    />
+                  </Suspense>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
@@ -1126,65 +1142,75 @@ export const App: React.FC = () => {
             {/* TAB: EXPLORE MODRINTH & CURSEFORGE */}
             {/* ============================================================== */}
             {activeNav === 'explore' && (
-              <CatalogExplorerView
-                instances={instances}
-                selectedInstanceId={selectedInstanceId}
-                onSelectInstance={setSelectedInstanceId}
-                initialCategory={explorerCategory}
-                catalogProgress={catalogProgressMap}
-                onInstancesUpdated={setInstances}
-              />
+              <Suspense fallback={<div role="status">Chargement du catalogue…</div>}>
+                <CatalogExplorerView
+                  instances={instances}
+                  selectedInstanceId={selectedInstanceId}
+                  onSelectInstance={setSelectedInstanceId}
+                  initialCategory={explorerCategory}
+                  catalogProgress={catalogProgressMap}
+                  onInstancesUpdated={setInstances}
+                />
+              </Suspense>
             )}
 
             {/* ============================================================== */}
             {/* TAB: 3D SKIN STUDIO & WARDROBE */}
             {/* ============================================================== */}
             {activeNav === 'skins' && (
-              <SkinManagerView
-                activeAccount={activeAccount}
-                wardrobe={wardrobe}
-                onWardrobeUpdated={setWardrobe}
-                onAccountSkinUpdated={(accs, activeId) => {
-                  setAccounts(accs);
-                  setActiveAccountId(activeId);
-                }}
-              />
+              <Suspense fallback={<div role="status">Chargement du studio de skins…</div>}>
+                <SkinManagerView
+                  activeAccount={activeAccount}
+                  wardrobe={wardrobe}
+                  onWardrobeUpdated={setWardrobe}
+                  onAccountSkinUpdated={(accs, activeId) => {
+                    setAccounts(accs);
+                    setActiveAccountId(activeId);
+                  }}
+                />
+              </Suspense>
             )}
 
             {/* ============================================================== */}
             {/* TAB: ACCOUNTS (MICROSOFT OAUTH & OFFLINE) */}
             {/* ============================================================== */}
             {activeNav === 'accounts' && (
-              <AccountsView
-                accounts={accounts}
-                activeAccountId={activeAccountId}
-                onAccountsUpdated={(accs, activeId) => {
-                  setAccounts(accs);
-                  setActiveAccountId(activeId);
-                }}
-              />
+              <Suspense fallback={<div role="status">Chargement des comptes…</div>}>
+                <AccountsView
+                  accounts={accounts}
+                  activeAccountId={activeAccountId}
+                  onAccountsUpdated={(accs, activeId) => {
+                    setAccounts(accs);
+                    setActiveAccountId(activeId);
+                  }}
+                />
+              </Suspense>
             )}
 
             {/* ============================================================== */}
             {/* TAB: LIVE CONSOLE LOGS */}
             {/* ============================================================== */}
             {activeNav === 'console' && (
-              <ConsoleLogsView
-                logs={logs}
-                instances={instances}
-                onClearLogs={() => setLogs([])}
-              />
+              <Suspense fallback={<div role="status">Chargement de la console…</div>}>
+                <ConsoleLogsView
+                  logs={logs}
+                  instances={instances}
+                  onClearLogs={() => setLogs([])}
+                />
+              </Suspense>
             )}
 
             {/* ============================================================== */}
             {/* TAB: SETTINGS & JAVA MANAGER */}
             {/* ============================================================== */}
             {activeNav === 'settings' && (
-              <SettingsView
-                settings={settings}
-                javaProgress={javaProgress}
-                onSettingsUpdated={setSettings}
-              />
+              <Suspense fallback={<div role="status">Chargement des paramètres…</div>}>
+                <SettingsView
+                  settings={settings}
+                  javaProgress={javaProgress}
+                  onSettingsUpdated={setSettings}
+                />
+              </Suspense>
             )}
           </div>
         </main>
@@ -1192,13 +1218,15 @@ export const App: React.FC = () => {
 
       {/* Create Instance Modal */}
       {showCreateModal && (
-        <CreateInstanceModal
-          onClose={() => setShowCreateModal(false)}
-          onCreated={(newList) => {
-            setInstances(newList);
-            if (newList.length > 0) setSelectedInstanceId(newList[0].id);
-          }}
-        />
+        <Suspense fallback={<div role="status">Chargement du formulaire…</div>}>
+          <CreateInstanceModal
+            onClose={() => setShowCreateModal(false)}
+            onCreated={(newList) => {
+              setInstances(newList);
+              if (newList.length > 0) setSelectedInstanceId(newList[0].id);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );
