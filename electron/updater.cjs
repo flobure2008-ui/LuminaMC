@@ -21,7 +21,7 @@ function hasWindowsInstallerForVersion(release, version) {
   );
 }
 
-function getUpdateInfo(currentVersion, releases) {
+function getUpdateInfo(currentVersion, releases, includeAsset = false) {
   if (!Array.isArray(releases)) throw new Error('La liste des versions GitHub est invalide.');
   const currentParts = parseVersion(currentVersion);
   const compatibleReleases = releases
@@ -35,19 +35,25 @@ function getUpdateInfo(currentVersion, releases) {
 
   const latestVersion = latest.tag_name.replace(/^v/, '');
   const updateAvailable = compareVersions(parseVersion(latestVersion), currentParts) > 0;
-  return {
+  const result = {
     status: updateAvailable ? 'update-available' : 'up-to-date',
     currentVersion,
     latestVersion,
     releaseUrl: `https://github.com/flobure2008-ui/LuminaMC/releases/tag/${encodeURIComponent(latest.tag_name)}`,
   };
+  if (includeAsset) {
+    const asset = latest.assets.find((item) => String(item.name || '').toLowerCase() === `luminamc-setup-${latestVersion}.exe`.toLowerCase());
+    result.assetDigest = asset.digest;
+  }
+  return result;
 }
 
-function checkForUpdates(currentVersion) {
+function checkForUpdates(currentVersion, includeAsset = false, signal) {
   return new Promise((resolve, reject) => {
     const request = https.get(
       RELEASES_API,
       {
+        signal,
         headers: {
           Accept: 'application/vnd.github+json',
           'User-Agent': 'LuminaMC-Launcher',
@@ -55,6 +61,8 @@ function checkForUpdates(currentVersion) {
       },
       (response) => {
         let body = '';
+        response.on('aborted', () => reject(new Error('Connexion à GitHub interrompue. Réessaie.')));
+        response.on('error', () => reject(new Error('Connexion à GitHub interrompue. Réessaie.')));
         response.setEncoding('utf8');
         response.on('data', (chunk) => {
           body += chunk;
@@ -66,7 +74,7 @@ function checkForUpdates(currentVersion) {
             return;
           }
           try {
-            resolve(getUpdateInfo(currentVersion, JSON.parse(body)));
+            resolve(getUpdateInfo(currentVersion, JSON.parse(body), includeAsset));
           } catch (error) {
             reject(error instanceof SyntaxError ? new Error('La réponse de GitHub est invalide.') : error);
           }
@@ -74,7 +82,10 @@ function checkForUpdates(currentVersion) {
       },
     );
     request.setTimeout(10000, () => request.destroy(new Error('Délai de connexion à GitHub dépassé.')));
-    request.on('error', reject);
+    request.on('error', (error) => {
+      if (signal?.aborted || !error.code) reject(error);
+      else reject(new Error('Connexion à GitHub impossible. Réessaie.'));
+    });
   });
 }
 

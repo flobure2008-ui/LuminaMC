@@ -3,7 +3,8 @@
   "productName": "LuminaMC",
   "version": "1.0.0",
   "description": "Launcher Minecraft Multiversion Minimaliste & Glassmorphisme (Mods, Shaders, Resource Packs, Datapacks, Modpacks, Modrinth & CurseForge, Skins 3D, Microsoft Auth)",
-  "author": "LuminaMC Team",
+  "author": "LuminaMC Team <contact@luminamc.app>",
+  "homepage": "https://github.com/flobure2008-ui/LuminaMC",
   "license": "MIT",
   "main": "electron/main.cjs",
   "scripts": {
@@ -51,6 +52,7 @@
       ]
     },
     "nsis": {
+      "artifactName": "${productName}-Setup-${version}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
@@ -93,7 +95,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
-    "electron": "42.11.18",
+    "electron": "45.6.1",
     "electron-builder": "26.18.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -103,10 +105,11 @@
   },
   "overrides": {
     "app-builder-lib@26.18.1": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10",
+      "tar": "8.1.1"
     },
     "@electron/universal@2.0.3": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10"
     },
     "glob@7.2.3": {
       "minimatch": "3.1.5"
@@ -116,6 +119,12 @@
     },
     "filelist@1.0.6": {
       "minimatch": "5.1.9"
+    },
+    "node-gyp@12": {
+      "tar": "8.1.1"
+    },
+    "@electron/asar@3.4.1": {
+      "minimatch": "3.1.5"
     }
   }
 }
