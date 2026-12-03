@@ -6,6 +6,7 @@ import {
   GameProgressEvent,
   GameStateEvent,
   InstanceContentData,
+  ScreenshotItem,
   JavaProgressEvent,
   JavaRuntimeInfo,
   LauncherSettings,
@@ -330,6 +331,11 @@ export const launcherBridge = {
 
   openInstanceFolder: async (instanceId: string, subFolder?: string) => {
     if (window.luminaAPI) return await window.luminaAPI.openInstanceFolder(instanceId, subFolder);
+  },
+
+  getInstanceScreenshots: async (instanceId: string): Promise<ScreenshotItem[]> => {
+    if (window.luminaAPI) return await window.luminaAPI.getInstanceScreenshots(instanceId);
+    return [];
   },
 
   getInstanceContent: async (instanceId: string): Promise<InstanceContentData> => {
