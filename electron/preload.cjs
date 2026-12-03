@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('luminaAPI', {
   deleteInstance: (instanceId) => ipcRenderer.invoke('instance:delete', instanceId),
   duplicateInstance: (instanceId) => ipcRenderer.invoke('instance:duplicate', instanceId),
   openInstanceFolder: (instanceId, subFolder) => ipcRenderer.invoke('instance:openFolder', instanceId, subFolder),
+  getInstanceScreenshots: (instanceId) => ipcRenderer.invoke('instance:getScreenshots', instanceId),
   getInstanceContent: (instanceId) => ipcRenderer.invoke('instance:getContent', instanceId),
   toggleContentItem: (instanceId, folderType, fileName) =>
     ipcRenderer.invoke('instance:toggleContent', instanceId, folderType, fileName),
