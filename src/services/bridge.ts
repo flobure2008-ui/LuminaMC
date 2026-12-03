@@ -6,6 +6,7 @@ import {
   GameProgressEvent,
   GameStateEvent,
   InstanceContentData,
+  InstanceCounts,
   ScreenshotItem,
   JavaProgressEvent,
   JavaRuntimeInfo,
@@ -155,7 +156,7 @@ export const launcherBridge = {
   maximizeWindow: () => window.luminaAPI?.maximizeWindow?.(),
   closeWindow: () => window.luminaAPI?.closeWindow?.(),
 
-  getInitialData: async (): Promise<{
+  getInitialData: async (compact = false): Promise<{
     config: {
       settings: LauncherSettings;
       accounts: Account[];
@@ -166,7 +167,7 @@ export const launcherBridge = {
     runningInstanceIds: string[];
   }> => {
     if (window.luminaAPI) {
-      return await window.luminaAPI.getInitialData();
+      return await window.luminaAPI.getInitialData(compact);
     }
     return {
       config: {
@@ -179,6 +180,9 @@ export const launcherBridge = {
       runningInstanceIds: [],
     };
   },
+
+  getInstanceCounts: async (): Promise<Record<string, InstanceCounts>> =>
+    window.luminaAPI?.getInstanceCounts?.() ?? {},
 
   saveSettings: async (settings: Partial<LauncherSettings>): Promise<LauncherSettings> => {
     if (window.luminaAPI) return await window.luminaAPI.saveSettings(settings);

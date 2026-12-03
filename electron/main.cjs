@@ -7,9 +7,10 @@ const https = require('https');
 const http = require('http');
 const { execFile, spawn } = require('child_process');
 const { pipeline } = require('node:stream');
-const AdmZip = require('adm-zip');
+const openZip = (file) => new (require('adm-zip'))(file);
 const { resolveContainedPath } = require('./path-utils.cjs');
 const { readScreenshotPreviews } = require('./screenshot-gallery.cjs');
+const { readInstanceCounts, startupSummary } = require('./instance-counts.cjs');
 const { RUST_PREVIEW_MIN_FILES, createModInventoryReader, readNodeInventory, resolveInventoryBinary } = require('./inventory.cjs');
 const { publishFileSync, writeJsonSync, publicVersion, requestUrl } = require('./security-io.cjs');
 
@@ -243,7 +244,7 @@ function seedDefaultInstances() {
   }
 }
 
-function getAllInstances() {
+function getAllInstances({ compact = false } = {}) {
   ensureDirectories();
   const base = getInstancesDir();
   const entries = fs.readdirSync(base, { withFileTypes: true });
@@ -255,6 +256,12 @@ function getAllInstances() {
         try {
           const data = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
           const instDir = path.join(base, entry.name);
+          if (compact) {
+            data.path = instDir;
+            data.isInstalled = checkInstanceReadyOnDisk(data);
+            list.push(startupSummary(data));
+            continue;
+          }
           ensureInstanceFolders(instDir);
           // Count items in each folder
           const countFiles = (sub, exts) => {
@@ -444,9 +451,6 @@ function sendToRenderer(channel, payload) {
 
 // Create Main Electron Window
 function createWindow() {
-  ensureDirectories();
-  loadConfig();
-
   const icoPath = path.join(__dirname, '..', 'assets', 'icon.ico');
   const pngPath = path.join(__dirname, '..', 'assets', 'icon.png');
   const resolvedIcon =
@@ -534,14 +538,22 @@ ipcMain.handle('window:close', () => {
 });
 
 // App initial state & settings
-ipcMain.handle('app:getInitialData', async () => {
+ipcMain.handle('app:getInitialData', async (_e, compact) => {
   const config = loadConfig();
-  const instances = getAllInstances();
+  const instances = getAllInstances({ compact: compact === true });
   return {
     config,
     instances,
     runningInstanceIds: Array.from(runningGames.keys()),
   };
+});
+
+let pendingCounts;
+ipcMain.handle('app:getInstanceCounts', () => {
+  if (!pendingCounts) {
+    pendingCounts = readInstanceCounts(getInstancesDir()).finally(() => { pendingCounts = undefined; });
+  }
+  return pendingCounts;
 });
 
 ipcMain.handle('app:saveSettings', async (_e, newSettings) => {
@@ -1568,7 +1580,7 @@ async function installCatalogModpack(item) {
 }
 
 async function extractAndCreateModpackInstance(archivePath, catalogItem = null) {
-  const zip = new AdmZip(archivePath);
+  const zip = openZip(archivePath);
   const indexEntry = zip.getEntry('modrinth.index.json');
 
   if (!indexEntry) {
@@ -1873,7 +1885,7 @@ async function installAdoptiumJavaRuntime(major, onProgress) {
   fs.mkdirSync(extractDir, { recursive: true });
 
   if (ext === 'zip') {
-    new AdmZip(archivePath).extractAllTo(extractDir, true);
+    openZip(archivePath).extractAllTo(extractDir, true);
   } else {
     await new Promise((resolve, reject) => {
       execFile('tar', ['-xzf', archivePath, '-C', extractDir], { timeout: 120000 }, (err) => {
@@ -2158,7 +2170,7 @@ function ensureNativesLayoutAndExtract(nativesDir, nativeJarPaths = []) {
   for (const jarPath of nativeJarPaths) {
     if (!fs.existsSync(jarPath)) continue;
     try {
-      const zip = new AdmZip(jarPath);
+      const zip = openZip(jarPath);
       for (const entry of zip.getEntries()) {
         if (!entry.isDirectory && isNativeLibraryFile(entry.entryName)) {
           const libName = path.basename(entry.entryName);

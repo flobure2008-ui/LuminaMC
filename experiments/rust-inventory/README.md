@@ -32,7 +32,7 @@ and the Windows benchmark for this integration have not been measured.
 ## Private Windows 11 / Linux preview
 
 The packaging command is separate from the stable release workflow. It produces
-an unpacked x64 preview only, names it separately, uses its own app-data folder,
+an unpacked x64 preview by default, names it separately, uses its own app-data folder,
 and never publishes or creates a tag. Do not copy stable worlds into the preview
 until you have a backup.
 
@@ -65,3 +65,27 @@ Run `node scripts/benchmark-rust-inventory.cjs` on either host after building
 the helper. It checks matching output and reports end-to-end median and p95
 latency, including spawn and parsing. This measures inventory, not startup,
 RAM, or unplugged power consumption.
+
+## Linux portable packages
+
+On Linux x64, with the Rust toolchain installed:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --locked --release --target x86_64-unknown-linux-musl --manifest-path experiments/rust-inventory/Cargo.toml
+npm ci
+npm run build
+node scripts/pack-rust-preview.cjs 1.1.0-alpha.1 --linux-portable
+```
+
+This creates an AppImage and a gzip-compressed tar archive without publishing
+either. The archive is the no-FUSE alternative: extract it and start
+`luminamc-rust-preview` from the extracted directory. The Rust helper is linked
+statically in these packages, but Electron still needs a compatible glibc-based
+Linux desktop and its system libraries. ARM64 and musl-only distributions
+such as Alpine are not supported by this x64 Electron build. Test actual target
+distros before labeling them supported.
+
+The startup view now loads basic instance information before folder counts.
+Counts are filled in afterward; an ellipsis is not zero. Neither profile
+migration nor a Minecraft game download happens as part of this change.
