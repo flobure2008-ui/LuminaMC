@@ -96,6 +96,8 @@ export const SkinViewer3D: React.FC<SkinViewer3DProps> = ({
       width,
       height,
       skin: fallbackSkin,
+      pixelRatio: window.luminaAPI?.lowPowerPreview === true ? 1 : 'match-device',
+      renderPaused: document.hidden,
     });
 
     viewer.fov = 50;
@@ -104,8 +106,11 @@ export const SkinViewer3D: React.FC<SkinViewer3DProps> = ({
     viewer.autoRotateSpeed = 0.6;
 
     viewerRef.current = viewer;
+    const syncVisibility = () => { viewer.renderPaused = document.hidden; };
+    document.addEventListener('visibilitychange', syncVisibility);
 
     return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
       viewer.dispose();
       viewerRef.current = null;
     };

@@ -10,11 +10,27 @@ const { pipeline } = require('node:stream');
 const AdmZip = require('adm-zip');
 const { resolveContainedPath } = require('./path-utils.cjs');
 const { readScreenshotPreviews } = require('./screenshot-gallery.cjs');
+const { RUST_PREVIEW_MIN_FILES, createModInventoryReader, readNodeInventory, resolveInventoryBinary } = require('./inventory.cjs');
 const { publishFileSync, writeJsonSync, publicVersion, requestUrl } = require('./security-io.cjs');
 
 // Fix Windows Chromium disk/GPU cache lock errors ("Unable to move the cache: Accès refusé (0x5)")
 // Preserve permanent userData path BEFORE redirecting volatile Chromium sessionData cache
+const IS_RUST_PREVIEW = app.isPackaged && /^\d+\.\d+\.\d+-alpha\.\d+$/.test(app.getVersion()) &&
+  require('../package.json').luminaRustPreview === true;
+if (IS_RUST_PREVIEW) {
+  const previewDir = path.join(app.getPath('appData'), 'LuminaMC Rust Preview');
+  fs.mkdirSync(previewDir, { recursive: true });
+  app.setPath('userData', previewDir);
+}
 const PERMANENT_USER_DATA_DIR = app.getPath('userData');
+const rustInventoryBinary = resolveInventoryBinary({
+  isPackaged: app.isPackaged, isPreview: IS_RUST_PREVIEW,
+  appPath: app.getAppPath(), resourcesPath: process.resourcesPath,
+});
+const readModInventory = createModInventoryReader({
+  binary: rustInventoryBinary,
+  minRustFiles: process.env.LUMINAMC_RUST_INVENTORY === '1' ? 0 : RUST_PREVIEW_MIN_FILES,
+});
 try {
   if (process.platform === 'win32') {
     const volatileSessionDir = path.join(app.getPath('temp'), 'LuminaMC-Chromium-Session', `pid-${process.pid}`);
@@ -24,7 +40,7 @@ try {
     app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
     app.commandLine.appendSwitch('disable-gpu-program-cache');
     app.commandLine.appendSwitch('disable-http-cache');
-    app.setAppUserModelId('com.luminamc.launcher');
+    app.setAppUserModelId(IS_RUST_PREVIEW ? 'com.luminamc.rustpreview' : 'com.luminamc.launcher');
   }
   app.commandLine.appendSwitch('log-level', '3');
 } catch {}
@@ -458,6 +474,7 @@ function createWindow() {
     icon: resolvedIcon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: IS_RUST_PREVIEW || process.env.LUMINAMC_LOW_POWER === '1' ? ['--lumina-low-power'] : [],
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
@@ -1089,33 +1106,22 @@ ipcMain.handle('instance:getContent', async (_e, instanceId) => {
   const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
   const installedMeta = meta.installedMeta || {};
 
-  const readFolderItems = (folderName, allowedExts) => {
-    const dirPath = path.join(instDir, folderName);
-    if (!fs.existsSync(dirPath)) return [];
-    const files = fs.readdirSync(dirPath);
-    return files
-      .filter((f) => allowedExts.some((ext) => f.toLowerCase().endsWith(ext)))
-      .map((fileName) => {
-        const fullPath = path.join(dirPath, fileName);
-        const stat = fs.statSync(fullPath);
-        const isDisabled = fileName.endsWith('.disabled');
-        const cleanFileName = isDisabled ? fileName.replace(/\.disabled$/, '') : fileName;
-        const itemMeta = installedMeta[cleanFileName] || {};
-        return {
-          fileName,
-          cleanFileName,
-          enabled: !isDisabled,
-          sizeBytes: stat.size,
-          modifiedAt: stat.mtime.toISOString(),
-          title: itemMeta.title || cleanFileName.replace(/\.(jar|zip)$/i, ''),
-          author: itemMeta.author || 'Fichier local',
-          version: itemMeta.version || '',
-          iconUrl: itemMeta.iconUrl || null,
-          source: itemMeta.source || 'local',
-          projectId: itemMeta.projectId || null,
-        };
-      });
-  };
+  const withInstalledMetadata = (rows) => rows.map((row) => {
+    const itemMeta = installedMeta[row.cleanFileName] || {};
+    return {
+      ...row,
+      title: itemMeta.title || row.cleanFileName.replace(/\.(jar|zip)$/i, ''),
+      author: itemMeta.author || 'Fichier local',
+      version: itemMeta.version || '',
+      iconUrl: itemMeta.iconUrl || null,
+      source: itemMeta.source || 'local',
+      projectId: itemMeta.projectId || null,
+    };
+  });
+
+  const mods = await readModInventory(path.join(instDir, 'mods'));
+  const readZipFolder = (name) =>
+    withInstalledMetadata(readNodeInventory(path.join(instDir, name), 'zip'));
 
   // Worlds (saves)
   const savesDir = path.join(instDir, 'saves');
@@ -1146,10 +1152,10 @@ ipcMain.handle('instance:getContent', async (_e, instanceId) => {
   }
 
   return {
-    mods: readFolderItems('mods', ['.jar', '.jar.disabled']),
-    shaderpacks: readFolderItems('shaderpacks', ['.zip', '.zip.disabled']),
-    resourcepacks: readFolderItems('resourcepacks', ['.zip', '.zip.disabled']),
-    datapacks: readFolderItems('datapacks', ['.zip', '.zip.disabled']),
+    mods: withInstalledMetadata(mods),
+    shaderpacks: readZipFolder('shaderpacks'),
+    resourcepacks: readZipFolder('resourcepacks'),
+    datapacks: readZipFolder('datapacks'),
     worlds,
     screenshots: [],
   };
