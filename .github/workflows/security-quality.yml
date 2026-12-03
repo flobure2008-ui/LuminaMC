@@ -31,6 +31,8 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Run existing security tests
         run: node --test tests/*.test.cjs
+      - name: Check TypeScript without emitting files
+        run: ./node_modules/.bin/tsc --noEmit
       - name: Build application
         run: npm --ignore-scripts run build
 
