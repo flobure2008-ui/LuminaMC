@@ -1,0 +1,42 @@
+name: LuminaMC scheduled scan watchdog
+
+on:
+  schedule:
+    # Weekly scan is Tuesday at 03:27 UTC. Allow time for scheduling delays.
+    - cron: '47 5 * * 3'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify-weekly-scan:
+    name: Verify the latest scheduled security run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Fail if the weekly scan is missing, stale or unsuccessful
+        shell: bash
+        run: |
+          : "${DEFAULT_BRANCH:?Default branch metadata is required}"
+          endpoint="repos/$REPOSITORY/actions/workflows/security-quality.yml/runs"
+          runs="$(gh api --method GET "$endpoint" \
+            -f branch="$DEFAULT_BRANCH" -f event=schedule -F per_page=20)"
+          cutoff="$(date -u -d '50 hours ago' '+%Y-%m-%dT%H:%M:%SZ')"
+          latest="$(jq -ce '.workflow_runs | max_by(.created_at) | select(. != null)' <<< "$runs")" || {
+            echo "::error::No scheduled security run was returned for the default branch."
+            exit 1
+          }
+          jq -r '"Latest scheduled run: \(.html_url) (\(.status), \(.conclusion // "pending"))"' <<< "$latest"
+          if ! jq -e --arg cutoff "$cutoff" '
+            (.created_at | type) == "string" and .created_at >= $cutoff
+            and .event == "schedule" and .status == "completed" and .conclusion == "success"
+          ' >/dev/null <<< "$latest"; then
+            echo "::error::The latest scheduled scan is stale, incomplete, or did not pass."
+            exit 1
+          fi
