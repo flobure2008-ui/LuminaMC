@@ -456,7 +456,12 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                   className="glass-pill"
                   style={{ background: 'rgba(245, 158, 11, 0.18)', color: '#fbbf24', borderColor: 'rgba(245, 158, 11, 0.4)' }}
                 >
-                  <Download size={11} /> À télécharger
+                  {instance.playtimeMinutes > 0 ? (
+                    <RefreshCw size={11} />
+                  ) : (
+                    <Download size={11} />
+                  )}{' '}
+                  {instance.playtimeMinutes > 0 ? 'À réinstaller' : 'À télécharger'}
                 </span>
               )}
             </div>
@@ -489,7 +494,8 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               style={{ padding: '11px 22px', fontSize: 14 }}
               onClick={() => onInstall(instance.id)}
             >
-              <Download size={16} /> Télécharger l’instance
+              <Download size={16} />
+              {instance.playtimeMinutes > 0 ? 'Réinstaller l’instance' : 'Télécharger l’instance'}
             </button>
           ) : (
             <>
