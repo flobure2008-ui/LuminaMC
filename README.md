@@ -52,7 +52,7 @@
 ## 🚀 Installation & Développement
 
 ### Prérequis
-- [Node.js](https://nodejs.org/) 18+ (ou 20/22 LTS)
+- [Node.js](https://nodejs.org/) 20.19+ (branche 20) ou 22.12+ (22 ou supérieur)
 - Windows 10/11 (64-bit), macOS ou Linux
 
 ### Cloner et lancer en mode développement
