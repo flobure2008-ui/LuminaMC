@@ -110,15 +110,13 @@ body,
 .ambient-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(95px);
-  opacity: 0.42;
-  animation: floatOrb 22s ease-in-out infinite alternate;
+  opacity: 0.3;
 }
 
 .ambient-orb.orb-1 {
   width: 520px;
   height: 520px;
-  background: var(--accent-primary);
+  background: radial-gradient(circle, var(--accent-primary), transparent 70%);
   top: -140px;
   left: -100px;
 }
@@ -126,7 +124,7 @@ body,
 .ambient-orb.orb-2 {
   width: 460px;
   height: 460px;
-  background: var(--accent-secondary);
+  background: radial-gradient(circle, var(--accent-secondary), transparent 70%);
   bottom: -150px;
   right: -80px;
   animation-delay: -7s;
@@ -135,7 +133,7 @@ body,
 .ambient-orb.orb-3 {
   width: 340px;
   height: 340px;
-  background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+  background: radial-gradient(circle, var(--accent-primary), transparent 70%);
   top: 38%;
   left: 44%;
   opacity: 0.2;
@@ -264,12 +262,42 @@ body,
 
 /* Reusable Glass Surfaces */
 .glass-card {
-  background: rgba(20, 27, 45, 0.52);
-  backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+  background: linear-gradient(150deg, rgba(38, 48, 69, 0.62), rgba(17, 24, 40, 0.72));
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-highlight), 0 10px 30px -10px rgba(0, 0, 0, 0.4);
   border-radius: var(--radius-md);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.stage-transition {
+  animation: stageEnter 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@keyframes stageEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.nav-item:active, .btn:active:not(:disabled), .btn-launch:active:not(:disabled), .segmented-tab:active {
+  transform: scale(0.98);
+}
+
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 3px;
+}
+
+input[type='range'] {
+  cursor: pointer;
+  accent-color: var(--accent-primary);
+}
+
+input[type='range']::-webkit-slider-thumb {
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+input[type='range']:active::-webkit-slider-thumb {
+  transform: scale(1.15);
 }
 
 .glass-card-interactive:hover {
@@ -470,6 +498,18 @@ body,
     opacity: 1;
     transform: scale(1);
   }
+}
+
+@keyframes updateCheckSpin {
+  to { transform: rotate(360deg); }
+}
+
+.update-spinner {
+  animation: updateCheckSpin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 
 /* Scrollbar styling */

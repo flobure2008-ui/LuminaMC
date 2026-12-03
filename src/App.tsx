@@ -62,6 +62,14 @@ const SettingsView = lazy(() =>
 
 type NavTab = 'home' | 'instances' | 'explore' | 'skins' | 'accounts' | 'console' | 'settings';
 
+const getInstanceReadinessLabel = (instance: MinecraftInstance) => {
+  if (instance.isInstalled) return '✓ Prête';
+  return instance.playtimeMinutes > 0 ? 'À réinstaller' : 'À télécharger';
+};
+
+const getInstanceInstallActionLabel = (instance: MinecraftInstance) =>
+  instance.playtimeMinutes > 0 ? 'Réinstaller' : 'Télécharger';
+
 export const App: React.FC = () => {
   const [activeNav, setActiveNav] = useState<NavTab>('home');
   const [instances, setInstances] = useState<MinecraftInstance[]>([]);
@@ -438,7 +446,7 @@ export const App: React.FC = () => {
                     color: activeInstance.isInstalled ? '#34d399' : '#fbbf24',
                   }}
                 >
-                  {activeInstance.isInstalled ? '✓ Prête' : 'À télécharger'}
+                  {getInstanceReadinessLabel(activeInstance)}
                 </span>
               </div>
 
@@ -477,7 +485,7 @@ export const App: React.FC = () => {
                   style={{ width: '100%', padding: '10px 14px', fontSize: 13 }}
                   onClick={() => handleInstall(activeInstance.id)}
                 >
-                  <Download size={15} /> TÉLÉCHARGER
+                  <Download size={15} /> {getInstanceInstallActionLabel(activeInstance).toUpperCase()}
                 </button>
               ) : (
                 <button
@@ -495,6 +503,7 @@ export const App: React.FC = () => {
         {/* Main Glass Stage */}
         <main className="main-stage">
           <div className="stage-scroll">
+            <div className="stage-transition" key={activeNav}>
             {/* ============================================================== */}
             {/* TAB: HOME */}
             {/* ============================================================== */}
@@ -557,7 +566,14 @@ export const App: React.FC = () => {
                                 color: '#fbbf24',
                               }}
                             >
-                              <Download size={11} /> Téléchargement requis
+                              {activeInstance.playtimeMinutes > 0 ? (
+                                <RefreshCw size={11} />
+                              ) : (
+                                <Download size={11} />
+                              )}{' '}
+                              {activeInstance.playtimeMinutes > 0
+                                ? 'Réinstallation requise'
+                                : 'Téléchargement requis'}
                             </span>
                           )}
                           <span className="glass-pill mono" style={{ color: 'var(--text-secondary)' }}>
@@ -654,7 +670,7 @@ export const App: React.FC = () => {
                             }}
                             onClick={() => handleInstall(activeInstance.id)}
                           >
-                            <Download size={18} /> TÉLÉCHARGER L’INSTANCE
+                            <Download size={18} /> {getInstanceInstallActionLabel(activeInstance).toUpperCase()} L’INSTANCE
                           </button>
                         ) : (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -799,7 +815,7 @@ export const App: React.FC = () => {
                     </div>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 14 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 14 }}>
                     {instances.map((inst) => {
                       const isSel = inst.id === activeInstance?.id;
                       const running = isInstanceRunning(inst.id);
@@ -856,7 +872,7 @@ export const App: React.FC = () => {
                                       color: inst.isInstalled ? '#34d399' : '#fbbf24',
                                     }}
                                   >
-                                    {inst.isInstalled ? '✓ Prête' : 'À télécharger'}
+                                    {getInstanceReadinessLabel(inst)}
                                   </span>
                                 </div>
                               </div>
@@ -927,7 +943,7 @@ export const App: React.FC = () => {
                                   handleInstall(inst.id);
                                 }}
                               >
-                                <Download size={12} /> Télécharger
+                                <Download size={12} /> {getInstanceInstallActionLabel(inst)}
                               </button>
                             ) : (
                               <button
@@ -991,7 +1007,7 @@ export const App: React.FC = () => {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))', gap: 16 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: 16 }}>
                       {instances.map((inst) => {
                         const running = isInstanceRunning(inst.id);
                         const installing = isInstanceInstalling(inst.id);
@@ -1033,7 +1049,7 @@ export const App: React.FC = () => {
                                       color: inst.isInstalled ? '#34d399' : '#fbbf24',
                                     }}
                                   >
-                                    {inst.isInstalled ? '✓ Installée' : 'À télécharger'}
+                                    {getInstanceReadinessLabel(inst)}
                                   </span>
                                 </div>
                                 <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 8 }}>
@@ -1115,7 +1131,7 @@ export const App: React.FC = () => {
                                     handleInstall(inst.id);
                                   }}
                                 >
-                                  <Download size={14} /> Télécharger
+                                  <Download size={14} /> {getInstanceInstallActionLabel(inst)}
                                 </button>
                               ) : (
                                 <button
@@ -1212,6 +1228,7 @@ export const App: React.FC = () => {
                 />
               </Suspense>
             )}
+            </div>
           </div>
         </main>
       </div>
