@@ -8,7 +8,8 @@ contextBridge.exposeInMainWorld('luminaAPI', {
   closeWindow: () => ipcRenderer.invoke('window:close'),
 
   // App state & Config
-  getInitialData: () => ipcRenderer.invoke('app:getInitialData'),
+  getInitialData: (compact) => ipcRenderer.invoke('app:getInitialData', compact === true),
+  getInstanceCounts: () => ipcRenderer.invoke('app:getInstanceCounts'),
   saveSettings: (settings) => ipcRenderer.invoke('app:saveSettings', settings),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
   openPath: (targetPath) => ipcRenderer.invoke('app:openPath', targetPath),
