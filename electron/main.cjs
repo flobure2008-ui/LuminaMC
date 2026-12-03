@@ -2350,35 +2350,34 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
   return found.path;
 }
 
-async function prepareModloaderProfile(instance, sharedMcRoot, javaPath, instanceId) {
+async function prepareModloaderProfile(instance, catalogVersion, sharedMcRoot, javaPath, instanceId) {
   if (!instance.loader || instance.loader === 'vanilla') return null;
 
   try {
-    // Fabric & Quilt
+    // Use the canonical Minecraft version from Mojang's fetched manifest.
+    const mcVersion = publicVersion(catalogVersion);
     if (instance.loader === 'fabric' || instance.loader === 'quilt') {
-      let loaderVer = instance.loaderVersion;
-      if (!loaderVer || loaderVer === 'latest') {
-        const endpoint =
-          instance.loader === 'fabric'
-            ? `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(instance.mcVersion)}`
-            : `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(instance.mcVersion)}`;
-        const list = await fetchJson(endpoint);
-        if (!list || !Array.isArray(list) || !list.length) {
-          throw new Error(`Aucun loader ${instance.loader} disponible pour Minecraft ${instance.mcVersion}.`);
-        }
-        loaderVer = list[0].loader.version;
+      const isFabric = instance.loader === 'fabric';
+      const origin = isFabric ? 'https://meta.fabricmc.net' : 'https://meta.quiltmc.org';
+      const api = isFabric ? 'v2' : 'v3';
+      const endpoint = `${origin}/${api}/versions/loader/${encodeURIComponent(mcVersion)}`;
+      const allowedLoaders = await fetchJson(endpoint, { requiredOrigin: origin });
+      const requested = instance.loaderVersion;
+      const selected = Array.isArray(allowedLoaders) &&
+        (!requested || requested === 'latest'
+          ? allowedLoaders[0]
+          : allowedLoaders.find((entry) => entry?.loader?.version === requested));
+      if (!selected?.loader?.version) {
+        throw new Error(`Aucun loader ${instance.loader} disponible pour Minecraft ${mcVersion}.`);
       }
-
-      const customId = `${instance.loader}-loader-${loaderVer}-${instance.mcVersion}`;
+      const loaderVer = publicVersion(selected.loader.version);
+      const customId = `${instance.loader}-loader-${loaderVer}-${mcVersion}`;
       const customDir = path.join(sharedMcRoot, 'versions', customId);
       const customJsonPath = path.join(customDir, `${customId}.json`);
 
       fs.mkdirSync(customDir, { recursive: true });
-      const profileUrl =
-        instance.loader === 'fabric'
-          ? `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(instance.mcVersion)}/${encodeURIComponent(loaderVer)}/profile/json`
-          : `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(instance.mcVersion)}/${encodeURIComponent(loaderVer)}/profile/json`;
-      const profileJson = await fetchJson(profileUrl);
+      const profileUrl = `${endpoint}/${encodeURIComponent(loaderVer)}/profile/json`;
+      const profileJson = await fetchJson(profileUrl, { requiredOrigin: origin });
       profileJson.id = customId;
       fs.writeFileSync(customJsonPath, JSON.stringify(profileJson, null, 2), 'utf8');
       return customId;
@@ -2388,7 +2387,6 @@ async function prepareModloaderProfile(instance, sharedMcRoot, javaPath, instanc
     if (instance.loader === 'neoforge' || instance.loader === 'forge') {
       const profilesPath = path.join(sharedMcRoot, 'launcher_profiles.json');
       writeJsonSync(profilesPath, { profiles: {} }, { createOnly: true });
-      const mcVersion = publicVersion(instance.mcVersion);
 
       let loaderVer = instance.loaderVersion;
       let installerUrl = '';
@@ -2580,7 +2578,7 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
         status: 'installing',
         message: `Étape 3/5 : Configuration du loader ${instance.loader.toUpperCase()}...`,
       });
-      customVersionId = await prepareModloaderProfile(instance, sharedMcRoot, javaPath, instanceId);
+      customVersionId = await prepareModloaderProfile(instance, verEntry.id, sharedMcRoot, javaPath, instanceId);
       if (customVersionId) {
         const customJsonPath = path.join(sharedMcRoot, 'versions', customVersionId, `${customVersionId}.json`);
         if (fs.existsSync(customJsonPath)) {
