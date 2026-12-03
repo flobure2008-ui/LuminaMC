@@ -1,0 +1,52 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { extractFile } = require('@electron/asar');
+const { build, Platform } = require('electron-builder');
+const pkg = require('../package.json');
+
+async function main() {
+  const version = process.argv[2] || '1.1.0-alpha.1';
+  if (!/^\d+\.\d+\.\d+-alpha\.\d+$/.test(version)) throw new Error('Expected an alpha version, for example 1.1.0-alpha.1');
+  if (process.arch !== 'x64' || !['win32', 'linux'].includes(process.platform)) {
+    throw new Error('Build the preview natively on Windows x64 or Linux x64.');
+  }
+  const exe = process.platform === 'win32' ? 'luminamc-inventory.exe' : 'luminamc-inventory';
+  const helper = path.resolve(__dirname, '../experiments/rust-inventory/target/release', exe);
+  const flag = process.platform === 'win32' ? fs.constants.R_OK : fs.constants.X_OK;
+  fs.accessSync(helper, flag);
+  const platform = process.platform === 'win32' ? Platform.WINDOWS : Platform.LINUX;
+  await build({
+    targets: platform.createTarget('dir'),
+    publish: 'never',
+    config: {
+      ...pkg.build,
+      appId: 'com.luminamc.rustpreview',
+      productName: 'LuminaMC Rust Preview',
+      executableName: 'luminamc-rust-preview',
+      linux: { ...pkg.build.linux, executableName: 'luminamc-rust-preview' },
+      publish: null,
+      directories: { ...pkg.build.directories, output: 'release-rust-preview' },
+      extraMetadata: { version, luminaRustPreview: true },
+      extraResources: [...(pkg.build.extraResources || []), { from: helper, to: `rust-preview/${exe}` }],
+    },
+  });
+  const dir = path.join('release-rust-preview', process.platform === 'win32' ? 'win-unpacked' : 'linux-unpacked');
+  const resources = path.join(dir, 'resources');
+  const embedded = JSON.parse(extractFile(path.join(resources, 'app.asar'), 'package.json'));
+  if (embedded.version !== version || embedded.luminaRustPreview !== true) {
+    throw new Error('Packaged preview metadata does not match the requested alpha.');
+  }
+  if (fs.existsSync(path.join(resources, 'app-update.yml'))) {
+    throw new Error('The preview unexpectedly contains an updater feed.');
+  }
+  if (!fs.readFileSync(path.join(resources, 'rust-preview', exe)).equals(fs.readFileSync(helper))) {
+    throw new Error('Packaged helper does not match the native executable.');
+  }
+  if (process.platform === 'linux') {
+    fs.accessSync(path.join(dir, 'luminamc-rust-preview'), fs.constants.X_OK);
+    fs.accessSync(path.join(resources, 'rust-preview', exe), fs.constants.X_OK);
+  }
+  console.log(`Verified ${version} and its isolated native helper in ${dir}.`);
+}
+
+main().catch((error) => { console.error(error.message); process.exitCode = 1; });
