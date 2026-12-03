@@ -111,3 +111,53 @@ test('rejects an interrupted release response and can retry', { timeout: 3000 },
   interrupted = false;
   assert.equal((await checkForUpdates('1.0.0')).latestVersion, '1.0.1');
 });
+
+test('downloads only an allow-listed GitHub release or asset CDN URL', async () => {
+  const { fetchWindowsReleaseAsset } = require('../electron/updater.cjs');
+  const tag = 'https://github.com/flobure2008-ui/LuminaMC/releases/tag/v1.1.0';
+  const cdn = 'https://release-assets.githubusercontent.com/official-asset';
+  const seen = [];
+  const asset = await fetchWindowsReleaseAsset(tag, '1.1.0', {
+    fetchImpl: async (target, options) => {
+      seen.push(target);
+      assert.equal(options.redirect, 'manual');
+      return seen.length === 1 ? Response.redirect(cdn) : new Response('asset');
+    },
+  });
+  assert.equal(await asset.text(), 'asset');
+  assert.deepEqual(seen, ['https://github.com/flobure2008-ui/LuminaMC/releases/download/v1.1.0/LuminaMC-Setup-1.1.0.exe', cdn]);
+});
+
+test('rejects mismatched GitHub releases and non-GitHub download redirects', async () => {
+  const { fetchWindowsReleaseAsset } = require('../electron/updater.cjs');
+  const tag = 'https://github.com/flobure2008-ui/LuminaMC/releases/tag/v1.1.0';
+  let count = 0;
+  const fetchImpl = async () => { count += 1; return Response.redirect('https://example.test/installer'); };
+  await assert.rejects(fetchWindowsReleaseAsset(tag, '2.0.0', { fetchImpl }));
+  await assert.rejects(fetchWindowsReleaseAsset('https://example.test/releases/tag/v1.1.0', '1.1.0', { fetchImpl }));
+  assert.equal(count, 0);
+  await assert.rejects(fetchWindowsReleaseAsset(tag, '1.1.0', { fetchImpl }));
+  assert.equal(count, 1);
+});
+
+test('stages the exact verified installer and discards a changed file before handoff', async () => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { createHash } = require('node:crypto');
+  const { stageVerifiedInstaller } = require('../electron/release-install.cjs');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lumina-installer-test-'));
+  const original = path.join(root, 'disposable.exe');
+  const data = Buffer.from('Not an installer');
+  const snapshot = { path: original, size: data.length, version: '1.1.0', digest: 'sha256:' + createHash('sha256').update(data).digest('hex') };
+  try {
+    await fs.writeFile(original, data);
+    const staged = await stageVerifiedInstaller(root, snapshot);
+    assert.deepEqual(await fs.readFile(staged.path), data);
+    assert.notEqual(staged.path, original);
+    await fs.rm(staged.directory, { recursive: true, force: true });
+    await fs.writeFile(original, Buffer.alloc(data.length, 1));
+    await assert.rejects(stageVerifiedInstaller(root, snapshot));
+    assert.deepEqual(await fs.readdir(root), ['disposable.exe']);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});

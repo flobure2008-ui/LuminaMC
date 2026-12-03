@@ -67,9 +67,9 @@ async function setup(t, files = null) {
     return contents ? new Response(contents) : new Response(null, { status: 404 });
   };
   const progress = [];
-  function run(signal) {
+  function run(signal, platform) {
     return repairInstance({
-      root, instance, fetchImpl, signal, onProgress: event => progress.push(event),
+      root, instance, fetchImpl, signal, platform, onProgress: event => progress.push(event),
       resolveLibraryArtifacts: lib => [lib.downloads?.artifact || lib.fixture].filter(Boolean).map(a => ({ relPath: a.path, url: a.url, isNative: Boolean(a.isNative) })),
     });
   }
@@ -253,12 +253,46 @@ test('verifies extracted DLLs against a checksummed Windows native archive', { t
   f.served.set(nativeUrl, source);
   await f.write(f.root, 'natives/' + version + '/native-fixture.dll', bytes('bad DLL'));
   await f.write(f.root, 'natives/' + version + '/other.dll', bytes('unknown DLL preserved'));
-  const result = await f.run();
+  const result = await f.run(undefined, 'win32');
   assert.equal(result.status, 'incomplete');
   assert.deepEqual(result.issues.map(issue => issue.code), ['unknownNative']);
   assert.deepEqual(await fs.readFile(path.join(f.root, 'natives', version, 'native-fixture.dll')), dll);
   assert.deepEqual(await fs.readFile(path.join(f.root, 'natives', version, 'java', 'native-fixture.dll')), dll);
   assert.deepEqual(await fs.readFile(path.join(f.root, 'natives', version, 'other.dll')), bytes('unknown DLL preserved'));
+  await f.safeUserData();
+  await f.noStaging();
+});
+
+test('repairs Linux shared objects and warns about unknown natives without deleting them', { timeout: 5000 }, async t => {
+  const f = await setup(t);
+  const nativeUrl = 'https://libraries.minecraft.net/testing/natives-linux.jar';
+  const nativeFiles = new Map([
+    ['libFixture.so', bytes('official unversioned Linux shared object fixture')],
+    ['libFixtureVersion.so.1.2', bytes('official versioned Linux shared object fixture')],
+  ]);
+  const archive = new AdmZip();
+  for (const [name, content] of nativeFiles) archive.addFile('nested/' + name, content);
+  archive.addFile('foreign.dll', bytes('foreign library should not be extracted on Linux'));
+  const source = archive.toBuffer();
+  const versionJson = JSON.parse(f.served.get(verUrl));
+  versionJson.libraries.push({ name: 'testing:native:1.0', downloads: { artifact: {
+    path: 'testing/natives-linux.jar', url: nativeUrl, isNative: true, size: source.length, sha1: sha(source),
+  } } });
+  const metadata = bytes(versionJson);
+  f.served.set(verUrl, metadata);
+  f.served.set(MANIFEST_URL, bytes({ versions: [{ id: version, url: verUrl, sha1: sha(metadata) }] }));
+  f.served.set(nativeUrl, source);
+  const nativeDir = 'natives/' + version + '/';
+  await f.write(f.root, nativeDir + 'libFixture.so', bytes('corrupt shared library'));
+  await f.write(f.root, nativeDir + 'unknown.so.2', bytes('unknown native must be preserved'));
+  const result = await f.run(undefined, 'linux');
+  assert.equal(result.status, 'incomplete');
+  assert.deepEqual(result.issues.map(({ code, target }) => [code, target]), [['unknownNative', nativeDir + 'unknown.so.2']]);
+  for (const dir of [nativeDir, nativeDir + 'java/']) {
+    for (const [name, content] of nativeFiles) assert.deepEqual(await fs.readFile(path.join(f.root, dir, name)), content);
+    await assert.rejects(fs.access(path.join(f.root, dir, 'foreign.dll')), { code: 'ENOENT' });
+  }
+  assert.deepEqual(await fs.readFile(path.join(f.root, nativeDir, 'unknown.so.2')), bytes('unknown native must be preserved'));
   await f.safeUserData();
   await f.noStaging();
 });

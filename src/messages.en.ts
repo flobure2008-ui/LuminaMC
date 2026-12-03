@@ -1,6 +1,21 @@
 // English translations keyed by French source strings.
 // Keep positional placeholders identical across languages.
 export const english: Readonly<Record<string, string>> = {
+  "Le runtime Java téléchargé ne convient pas à cette instance.": "The downloaded Java runtime does not match this instance." ,
+  "Aucun téléchargement Java vérifié n’est disponible.": "No verified Java download is available.",
+  "Version de Java invalide.": "Invalid Java version.",
+  "Lien de catalogue non pris en charge.": "Unsupported catalog link.",
+  "Un fichier du même nom existe déjà.": "A file with that name already exists.",
+  "Installer la mise à jour": "Install update",
+  "Télécharger à nouveau": "Download again",
+  "Ouvrir les versions officielles sur GitHub": "Open official releases on GitHub",
+  "Aucun installateur GitHub vérifié n’est disponible.": "No verified GitHub installer is available.",
+  "Impossible d’ouvrir l’installateur GitHub.": "Could not open the GitHub installer.",
+  "Fermez Minecraft et attendez la fin des opérations en cours.": "Close Minecraft and wait for current operations to finish.",
+  "Le fichier de mise à jour a changé. Téléchargez-le à nouveau.": "The update file has changed. Download it again.",
+  "Une mise à jour est déjà en cours.": "An update is already in progress.",
+  "Installateur GitHub trop volumineux.": "GitHub installer is too large.",
+
   "MULTIVERSION • MODRINTH & CURSEFORGE": "MULTIVERSION • MODRINTH & CURSEFORGE",
   "Réduire": "Minimize",
   "Agrandir": "Maximize",
@@ -59,6 +74,7 @@ export const english: Readonly<Record<string, string>> = {
   "Télécharger": "Download",
   "Erreur lors du téléchargement de l’instance : {0}": "Could not download the instance: {0}",
   "Erreur au lancement : {0}": "Could not start the game: {0}",
+  "Minecraft n'a pas pu être arrêté.": "Could not stop Minecraft.",
   "Erreur lors de l'import du Modpack : {0}": "Could not import the modpack: {0}",
   "Restauration impossible : {0}": "Could not restore the backup: {0}",
   "erreur inconnue": "unknown error",
@@ -407,5 +423,17 @@ export const english: Readonly<Record<string, string>> = {
   "Packs de données (": "Data Packs (",
   "pack(s) de données •": "data pack(s) •",
   "Versions stables": "Stable Releases",
-  "Bêta/Alpha": "Beta/Alpha"
+  "Bêta/Alpha": "Beta/Alpha",
+  "Type de contenu non pris en charge.": "Unsupported content type.",
+  "Les modpacks CurseForge ne sont pas pris en charge.": "CurseForge modpacks are not supported.",
+  "Choisissez une instance équipée d’un modloader.": "Choose an instance with a mod loader.",
+  "Aucun fichier compatible et téléchargeable trouvé sur CurseForge.": "No compatible downloadable file was found on CurseForge.",
+  "Aucune version compatible trouvée sur Modrinth.": "No compatible version was found on Modrinth.",
+  "Archive .mrpack introuvable ou non vérifiable.": "The .mrpack archive is missing or could not be verified.",
+  "Téléchargement de l’archive .mrpack…": "Downloading the .mrpack archive…",
+  "Un fichier du modpack est manquant ou invalide.": "A modpack file is missing or invalid.",
+  "Source HTTPS requise pour un fichier du modpack.": "A modpack file requires an HTTPS source.",
+  "Aucun téléchargement disponible pour un fichier requis du modpack.": "No download is available for a required modpack file.",
+  "Liste des fichiers du modpack invalide.": "Invalid modpack file list.",
+  "Deux fichiers du modpack utilisent le même chemin.": "Two modpack files use the same path.",
 };

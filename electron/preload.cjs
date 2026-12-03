@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('luminaAPI', {
   downloadUpdate: (version) => ipcRenderer.invoke('app:downloadUpdate', version),
   cancelUpdateDownload: () => ipcRenderer.invoke('app:cancelUpdateDownload'),
   showDownloadedUpdate: () => ipcRenderer.invoke('app:showDownloadedUpdate'),
+  installDownloadedUpdate: () => ipcRenderer.invoke('app:installDownloadedUpdate'),
+  openOfficialReleases: () => ipcRenderer.invoke('app:openOfficialReleases'),
   onUpdateDownloadProgress: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('app:updateDownloadProgress', handler);

@@ -1,10 +1,11 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { constants } = require('node:fs');
 const { createHash, randomUUID } = require('node:crypto');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
-async function installDownload(url, destination, { signal, sha1, size, onProgress, fetchImpl = globalThis.fetch } = {}) {
+async function installDownload(url, destination, { signal, sha1, sha256, sha512, size, onProgress, createOnly, fetchImpl = globalThis.fetch } = {}) {
   const requestSignal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(180000)]);
   requestSignal.throwIfAborted();
   const temp = destination + '.' + randomUUID() + '.part';
@@ -18,7 +19,8 @@ async function installDownload(url, destination, { signal, sha1, size, onProgres
     }
     const declared = Number(response.headers.get('content-length')) || 0;
     const total = size || (response.headers.get('content-encoding') ? 0 : declared);
-    const hash = sha1 ? createHash('sha1') : undefined;
+    const expectedHash = sha512 || sha256 || sha1;
+    const hash = expectedHash ? createHash(sha512 ? 'sha512' : sha256 ? 'sha256' : 'sha1') : undefined;
     let bytes = 0;
     const meter = new Transform({
       transform(chunk, _encoding, callback) {
@@ -31,14 +33,36 @@ async function installDownload(url, destination, { signal, sha1, size, onProgres
     });
     await pipeline(Readable.fromWeb(response.body), meter, handle.createWriteStream(), { signal: requestSignal });
     if (!bytes || (total && bytes !== total)) throw new Error('Téléchargement incomplet.');
-    if (hash && hash.digest('hex') !== sha1.toLowerCase()) throw new Error('L’empreinte du fichier téléchargé ne correspond pas.');
+    if (hash && hash.digest('hex') !== expectedHash.toLowerCase()) throw new Error('L’empreinte du fichier téléchargé ne correspond pas.');
     requestSignal.throwIfAborted();
-    await fs.rename(temp, destination);
+    if (createOnly) await fs.link(temp, destination);
+    else await fs.rename(temp, destination);
     return destination;
   } finally {
     await handle.close();
     await fs.rm(temp, { force: true });
   }
+}
+
+
+async function cachedArtifactMatches(filename, { signal, sha1, size } = {}) {
+  signal?.throwIfAborted();
+  let handle;
+  try {
+    handle = await fs.open(filename, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW || 0));
+    const stat = await handle.stat();
+    if (!stat.isFile() || !stat.size || (size != null && stat.size !== size)) return false;
+    if (!sha1) return true;
+    if (!/^[0-9a-f]{40}$/i.test(sha1)) return false;
+    const hash = createHash('sha1');
+    const reader = handle.createReadStream({ signal });
+    for await (const chunk of reader) hash.update(chunk);
+    return hash.digest('hex') === sha1.toLowerCase();
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (['ENOENT', 'ELOOP'].includes(error.code)) return false;
+    throw error;
+  } finally { await handle?.close().catch(() => {}); }
 }
 
 async function runInstallPool(items, concurrency, signal, workerFn) {
@@ -73,4 +97,4 @@ async function installManifest(url, signal) {
   catch { throw new Error('Le catalogue Minecraft est invalide.'); }
 }
 
-module.exports = { installDownload, runInstallPool, installManifest };
+module.exports = { installDownload, runInstallPool, installManifest, cachedArtifactMatches };

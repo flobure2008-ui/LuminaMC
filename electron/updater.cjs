@@ -2,6 +2,35 @@ const https = require('https');
 
 const RELEASES_API = 'https://api.github.com/repos/flobure2008-ui/LuminaMC/releases?per_page=20';
 
+const RELEASES_PAGE = 'https://github.com/flobure2008-ui/LuminaMC/releases';
+const githubAssetOrigins = new Set([
+  'https://release-assets.githubusercontent.com',
+  'https://objects.githubusercontent.com',
+  'https://github-releases.githubusercontent.com',
+]);
+
+function windowsReleaseAssetUrl(releaseUrl, version) {
+  const match = /^https:\/\/github\.com\/flobure2008-ui\/LuminaMC\/releases\/tag\/(v?\d+\.\d+\.\d+)$/.exec(releaseUrl || '');
+  if (!match || match[1].replace(/^v/, '') !== version) throw new Error('Version GitHub invalide.');
+  return RELEASES_PAGE + '/download/' + match[1] + '/LuminaMC-Setup-' + version + '.exe';
+}
+
+async function fetchWindowsReleaseAsset(releaseUrl, version, { signal, fetchImpl = globalThis.fetch } = {}) {
+  let target = new URL(windowsReleaseAssetUrl(releaseUrl, version));
+  for (let count = 0; count <= 4; count += 1) {
+    const response = await fetchImpl(target.href, { signal, redirect: 'manual' });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    const location = response.headers.get('location');
+    await response.body?.cancel().catch(() => {});
+    if (!location || count === 4) throw new Error('Redirection GitHub invalide.');
+    target = new URL(location, target);
+    if (!githubAssetOrigins.has(target.origin) || target.username || target.password) {
+      throw new Error('Redirection GitHub invalide.');
+    }
+  }
+  throw new Error('Redirection GitHub invalide.');
+}
+
 function parseVersion(value) {
   const match = String(value || '').match(/^v?(\d+)\.(\d+)\.(\d+)$/);
   return match ? match.slice(1, 4).map(Number) : null;
@@ -89,4 +118,4 @@ function checkForUpdates(currentVersion, includeAsset = false, signal) {
   });
 }
 
-module.exports = { checkForUpdates, getUpdateInfo, hasWindowsInstallerForVersion };
+module.exports = { checkForUpdates, getUpdateInfo, hasWindowsInstallerForVersion, windowsReleaseAssetUrl, fetchWindowsReleaseAsset, RELEASES_PAGE };

@@ -274,7 +274,12 @@ export const App: React.FC = () => {
   };
 
   const handleStop = async (instanceId: string) => {
-    await launcherBridge.stopInstance(instanceId);
+    try {
+      if (!await launcherBridge.stopInstance(instanceId)) alert(tr("Minecraft n'a pas pu être arrêté."));
+    } catch (error) {
+      alert(tr("Minecraft n'a pas pu être arrêté."));
+      console.warn('Could not send game stop request:', error);
+    }
   };
 
   const handleImportModpack = async () => {

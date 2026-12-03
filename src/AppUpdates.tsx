@@ -14,6 +14,7 @@ function useUpdateControls() {
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
   const [downloadComplete, setDownloadComplete] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
 
   useEffect(() => launcherBridge.onUpdateDownloadProgress(({ percent }) => setDownloadPercent(percent)), []);
 
@@ -56,9 +57,21 @@ function useUpdateControls() {
     }
   };
 
+  const handleInstallUpdate = async () => {
+    setInstallingUpdate(true);
+    setUpdateError(null);
+    try {
+      await launcherBridge.installDownloadedUpdate();
+      setUpdateInfo(null);
+      setDownloadComplete(false);
+    } catch (error) {
+      setUpdateError(updateMessage(error, 'Impossible d’ouvrir l’installateur GitHub.'));
+    } finally { setInstallingUpdate(false); }
+  };
+
   return {
     updateInfo, checkingUpdates, updateError, confirmDownload, downloadingUpdate,
-    downloadPercent, downloadComplete, setConfirmDownload, handleCheckForUpdates, handleDownloadUpdate,
+    downloadPercent, downloadComplete, installingUpdate, handleInstallUpdate, setDownloadComplete, setConfirmDownload, handleCheckForUpdates, handleDownloadUpdate,
   };
 }
 

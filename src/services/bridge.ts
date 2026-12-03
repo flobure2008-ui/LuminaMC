@@ -201,6 +201,8 @@ export const launcherBridge = {
   },
   cancelUpdateDownload: () => window.luminaAPI?.cancelUpdateDownload(),
   showDownloadedUpdate: () => window.luminaAPI?.showDownloadedUpdate(),
+  installDownloadedUpdate: async () => { await window.luminaAPI?.installDownloadedUpdate(); },
+  openOfficialReleases: async () => { await window.luminaAPI?.openOfficialReleases(); },
   onUpdateDownloadProgress: (callback: (data: { percent: number | null }) => void) =>
     window.luminaAPI?.onUpdateDownloadProgress(callback) || (() => {}),
 

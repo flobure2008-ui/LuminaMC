@@ -46,7 +46,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savedToast, setSavedToast] = useState(false);
   const {
     updateInfo, checkingUpdates, updateError, confirmDownload, downloadingUpdate,
-    downloadPercent, downloadComplete, setConfirmDownload, handleCheckForUpdates, handleDownloadUpdate,
+    downloadPercent, downloadComplete, installingUpdate, handleInstallUpdate, setDownloadComplete, setConfirmDownload, handleCheckForUpdates, handleDownloadUpdate,
   } = useAppUpdates();
 
   useEffect(() => {
@@ -137,7 +137,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {downloadingUpdate ? <button type="button" className="btn btn-glass" onClick={() => launcherBridge.cancelUpdateDownload()}>{tr("Annuler le téléchargement")}</button> : confirmDownload ? <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" className="btn btn-glass" onClick={() => setConfirmDownload(false)}>{tr("Plus tard")}</button>
           <button type="button" className="btn btn-primary" onClick={handleDownloadUpdate}>{tr("Télécharger")}</button>
-        </div> : downloadComplete ? <button type="button" className="btn btn-glass" onClick={() => launcherBridge.showDownloadedUpdate()}><FolderOpen size={14} />{" " + tr("Ouvrir le dossier")}</button> : <button
+        </div> : downloadComplete ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}><button type="button" className="btn btn-primary" disabled={installingUpdate} onClick={handleInstallUpdate}>{tr("Installer la mise à jour")}</button><button type="button" className="btn btn-glass" onClick={() => launcherBridge.showDownloadedUpdate()}><FolderOpen size={14} />{" " + tr("Ouvrir le dossier")}</button><button type="button" className="btn btn-glass" disabled={installingUpdate} onClick={() => {setDownloadComplete(false); setConfirmDownload(true);}}>{tr("Télécharger à nouveau")}</button></div> : <button
           type="button"
           className="btn btn-glass"
           onClick={handleCheckForUpdates}
@@ -158,6 +158,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             : updateInfo?.status === 'up-to-date' ? tr("Vérifier à nouveau")
             : tr("Rechercher une mise à jour")}
         </button>}
+        {updateInfo?.status === 'unsupported' && window.luminaAPI && <button type="button" className="btn btn-glass" onClick={() => { void launcherBridge.openOfficialReleases(); }}>{tr("Ouvrir les versions officielles sur GitHub")}</button>}
         {downloadingUpdate && downloadPercent !== null && <progress aria-label={tr("Téléchargement de la mise à jour")} value={downloadPercent} max={100} style={{ width: '100%', accentColor: 'var(--accent-primary)' }} />}
       </section>
 

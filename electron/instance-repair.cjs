@@ -320,8 +320,14 @@ async function trustedLoader(instance, selected, fetchImpl, signal) {
   return { data, incoming: Buffer.from(JSON.stringify(data, null, 2)), jar, derived: Boolean(spec.processors?.length) };
 }
 
+function isNativeLibraryFile(name, platform) {
+  if (platform === 'win32') return /\.dll$/i.test(name);
+  if (platform === 'darwin') return /\.(dylib|jnilib)$/i.test(name);
+  return /\.so(\.\d+)*$/i.test(name);
+}
+
 /** Verify and repair only the launcher-owned shared Minecraft cache. */
-async function repairInstance({ root, instance, signal = new AbortController().signal, fetchImpl = globalThis.fetch, resolveLibraryArtifacts, onProgress = () => {} }) {
+async function repairInstance({ root, instance, signal = new AbortController().signal, fetchImpl = globalThis.fetch, resolveLibraryArtifacts, platform = process.platform, onProgress = () => {} }) {
   const result = { status: 'failed', verified: 0, repaired: 0, unverified: 0, failed: 0, issues: [] };
   const nativeArchives = [];
   let stage = 'metadata';
@@ -494,6 +500,7 @@ async function repairInstance({ root, instance, signal = new AbortController().s
       completed = 0;
       progress(true);
       const nativeFiles = new Map();
+      const nativeKey = (name) => platform === 'win32' ? name.toLowerCase() : name;
       const ambiguous = new Set();
       let extractedBytes = 0;
       for (const { entry, expected } of nativeArchives.sort((a, b) => a.entry.rel.localeCompare(b.entry.rel))) {
@@ -508,16 +515,16 @@ async function repairInstance({ root, instance, signal = new AbortController().s
             archive = await handle.readFile({ signal });
           } finally { await handle.close(); }
           if (!bytesMatch(archive, expected)) throw repairError('checksum');
-          const dlls = new AdmZip(archive).getEntries().filter(member => !member.isDirectory && /\.dll$/i.test(member.entryName));
-          if (!dlls.length) issue('unverified', 'nativeArchiveEmpty', entry.rel);
-          if (dlls.length > 512) throw repairError('size');
-          for (const dll of dlls) {
-            const name = safeRel(path.posix.basename(dll.entryName));
-            const key = name.toLowerCase();
+          const members = new AdmZip(archive).getEntries().filter(member => !member.isDirectory && isNativeLibraryFile(member.entryName, platform));
+          if (!members.length) issue('unverified', 'nativeArchiveEmpty', entry.rel);
+          if (members.length > 512) throw repairError('size');
+          for (const member of members) {
+            const name = safeRel(path.posix.basename(member.entryName));
+            const key = nativeKey(name);
             if (ambiguous.has(key)) continue;
-            extractedBytes += dll.header.size;
+            extractedBytes += member.header.size;
             if (extractedBytes > 192 * 1024 * 1024) throw repairError('size');
-            const bytes = readEmbedded(dll);
+            const bytes = readEmbedded(member);
             const value = crypto.createHash('sha256').update(bytes).digest('hex');
             const old = nativeFiles.get(key);
             if (old && old.digest.value !== value) {
@@ -553,8 +560,8 @@ async function repairInstance({ root, instance, signal = new AbortController().s
           const target = await cachePath(root, directory + '_repair-sentinel', false);
           const files = await io.readdir(path.dirname(target), { withFileTypes: true });
           for (const file of files) {
-            const key = file.name.toLowerCase();
-            if (key.endsWith('.dll') && !nativeFiles.has(key) && !ambiguous.has(key)) issue('unverified', 'unknownNative', directory + file.name);
+            const key = nativeKey(file.name);
+            if (isNativeLibraryFile(file.name, platform) && !nativeFiles.has(key) && !ambiguous.has(key)) issue('unverified', 'unknownNative', directory + file.name);
           }
         } catch (error) {
           if (error.code !== 'ENOENT') issue('failed', errorCode(error), directory);
