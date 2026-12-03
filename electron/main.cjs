@@ -2948,7 +2948,7 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
     freshMeta.installedSignature = getInstanceSignature(freshMeta);
     freshMeta.customVersionId = customVersionId;
     freshMeta.installedAt = new Date().toISOString();
-    fs.writeFileSync(metaPath, JSON.stringify(freshMeta, null, 2), 'utf8');
+    writeJsonSync(metaPath, freshMeta);
 
     sendToRenderer('game:log', {
       instanceId,

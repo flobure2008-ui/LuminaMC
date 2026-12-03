@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { O_RDONLY, O_NOFOLLOW } = require('node:fs').constants;
 const { randomUUID } = require('node:crypto');
 const { resolveContainedPath } = require('./path-utils.cjs');
 
@@ -40,9 +41,16 @@ function readRestoredMeta(raw, id) {
 
 async function readInstanceMetadata(filename) {
   try {
-    const stat = await fs.lstat(filename);
-    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error('invalid metadata file');
-    return await fs.readFile(filename, 'utf8');
+    const handle = await fs.open(filename, O_RDONLY | (process.platform === 'win32' ? 0 : O_NOFOLLOW || 0));
+    try {
+      const stat = await handle.stat();
+      const limit = 2 * 1024 * 1024;
+      if (!stat.isFile() || stat.size > limit) throw new Error('invalid metadata file');
+      const buffer = Buffer.allocUnsafe(limit + 1);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      if (bytesRead > limit) throw new Error('invalid metadata file');
+      return buffer.toString('utf8', 0, bytesRead);
+    } finally { await handle.close(); }
   } catch {
     throw new Error('Cette sauvegarde ne contient pas une instance valide.');
   }

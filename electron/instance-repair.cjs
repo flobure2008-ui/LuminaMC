@@ -500,9 +500,13 @@ async function repairInstance({ root, instance, signal = new AbortController().s
         signal.throwIfAborted();
         try {
           const target = await cachePath(root, entry.rel, false);
-          const stat = await io.stat(target);
-          if (stat.size > MAX_BINARY) throw repairError('size');
-          const archive = await io.readFile(target, { signal });
+          const handle = await io.open(target, 'r');
+          let archive;
+          try {
+            const stat = await handle.stat();
+            if (!stat.isFile() || stat.size > MAX_BINARY) throw repairError('size');
+            archive = await handle.readFile({ signal });
+          } finally { await handle.close(); }
           if (!bytesMatch(archive, expected)) throw repairError('checksum');
           const dlls = new AdmZip(archive).getEntries().filter(member => !member.isDirectory && /\.dll$/i.test(member.entryName));
           if (!dlls.length) issue('unverified', 'nativeArchiveEmpty', entry.rel);
