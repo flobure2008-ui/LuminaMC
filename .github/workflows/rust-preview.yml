@@ -54,7 +54,7 @@ jobs:
       - name: Upload preview candidates without publishing
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: LuminaMC-Rust-Preview-\${{ runner.os }}-x64
+          name: LuminaMC-Rust-Preview-${{ runner.os }}-x64
           if-no-files-found: error
           compression-level: 0
           path: |
