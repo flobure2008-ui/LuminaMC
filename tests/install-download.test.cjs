@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { createHash } = require('node:crypto');
-const { installDownload, runInstallPool } = require('../electron/install-download.cjs');
+const { installDownload, runInstallPool, installVersionMetadata, installForgeCatalog, selectMavenVersion } = require('../electron/install-download.cjs');
 
 const bytes = Buffer.from('official fixture bytes');
 const sha1 = createHash('sha1').update(bytes).digest('hex');
@@ -77,4 +77,40 @@ test('Java runtime follows an approved GitHub CDN redirect and verifies the down
   });
   assert.deepEqual(seen, [sourceUrl, cdn]);
   assert.deepEqual(await fs.readFile(file), bytes);
+});
+
+test('Minecraft installation metadata is parsed from the exact freshly verified bytes', async () => {
+  const signal = new AbortController().signal;
+  const entry = { id: '1.21.1', url: 'https://piston-meta.mojang.com/version.json' };
+  const expected = {
+    id: '1.21.1',
+    libraries: [],
+    downloads: { client: { url: 'https://piston-data.mojang.com/client.jar' } },
+    assetIndex: { url: 'https://piston-meta.mojang.com/assets.json' },
+  };
+  const contents = Buffer.from(JSON.stringify(expected));
+  const signed = { ...entry, sha1: createHash('sha1').update(contents).digest('hex') };
+  const loaded = await installVersionMetadata(signed, signal, async (url) => {
+    assert.equal(url, entry.url);
+    return new Response(contents);
+  });
+  assert.deepEqual(loaded, { metadata: expected, bytes: contents });
+  await assert.rejects(installVersionMetadata(entry, signal, () => assert.fail('missing digest must not fetch')), /Empreinte/);
+  await assert.rejects(installVersionMetadata(signed, signal, async () => new Response('{}')), /empreinte/);
+  await assert.rejects(installVersionMetadata({ ...signed, id: '1.20.1' }, signal, async () => new Response(contents)), /invalides/);
+});
+
+test('pinned Forge and NeoForge releases must match a catalog entry for the selected Minecraft version', async () => {
+  const signal = new AbortController().signal;
+  const forge = await installForgeCatalog(signal, async (url) => {
+    assert.equal(url, 'https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml');
+    return new Response('<metadata><versioning><versions><version>1.21.1-52.1.0</version><version>1.21.1-52.0.0</version><version>1.20.1-47.4.0</version></versions></versioning></metadata>');
+  });
+  assert.equal(selectMavenVersion(forge, '1.21.1-', '1.21.1-52.0.0'), '1.21.1-52.0.0');
+  assert.equal(selectMavenVersion(forge, '1.21.1-', '1.20.1-47.4.0'), undefined);
+  assert.equal(selectMavenVersion(forge, '1.21.1-', '1.21.1-52.1.1'), undefined);
+  const neo = ['21.4.22-beta', '21.1.123', '21.1.122'];
+  assert.equal(selectMavenVersion(neo, '21.1.', '21.1.122'), '21.1.122');
+  assert.equal(selectMavenVersion(neo, '21.1.', '21.4.22-beta'), undefined);
+  assert.equal(selectMavenVersion(neo, '21.1.', '', true), '21.1.123');
 });

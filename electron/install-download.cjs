@@ -137,9 +137,9 @@ async function runInstallPool(items, concurrency, signal, workerFn) {
   if (failure) throw failure;
 }
 
-async function installManifest(url, signal) {
+async function installMetadataBytes(url, signal, fetchImpl) {
   const request = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
-  const response = await fetchInstallerAsset(url, 'game', request, globalThis.fetch);
+  const response = await fetchInstallerAsset(url, 'game', request, fetchImpl);
   if (!response.ok || !response.body) {
     await response.body?.cancel().catch(() => {});
     throw new Error('Impossible de récupérer le catalogue Minecraft.');
@@ -152,8 +152,51 @@ async function installManifest(url, signal) {
     chunks.push(chunk);
   }
   request.throwIfAborted();
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  return Buffer.concat(chunks);
+}
+
+function parseInstallJson(bytes) {
+  try { return JSON.parse(bytes.toString('utf8')); }
   catch { throw new Error('Le catalogue Minecraft est invalide.'); }
 }
 
-module.exports = { installDownload, runInstallPool, installManifest, cachedArtifactMatches };
+async function installManifest(url, signal, fetchImpl = globalThis.fetch) {
+  return parseInstallJson(await installMetadataBytes(url, signal, fetchImpl));
+}
+
+async function installVersionMetadata(entry, signal, fetchImpl = globalThis.fetch) {
+  if (typeof entry.sha1 !== 'string' || !/^[0-9a-f]{40}$/i.test(entry.sha1)) {
+    throw new Error('Empreinte des métadonnées Minecraft manquante ou invalide.');
+  }
+  const bytes = await installMetadataBytes(entry.url, signal, fetchImpl);
+  if (createHash('sha1').update(bytes).digest('hex') !== entry.sha1.toLowerCase()) {
+    throw new Error('L’empreinte des métadonnées Minecraft ne correspond pas.');
+  }
+  const metadata = parseInstallJson(bytes);
+  if (metadata?.id !== entry.id || !Array.isArray(metadata.libraries) ||
+      typeof metadata.downloads?.client?.url !== 'string' || typeof metadata.assetIndex?.url !== 'string') {
+    throw new Error('Les métadonnées de la version Minecraft sont invalides.');
+  }
+  approvedDownload(metadata.downloads.client.url, 'game');
+  approvedDownload(metadata.assetIndex.url, 'game');
+  return { metadata, bytes };
+}
+
+async function installForgeCatalog(signal, fetchImpl = globalThis.fetch) {
+  const bytes = await installMetadataBytes(
+    'https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml', signal, fetchImpl
+  );
+  const xml = bytes.toString('utf8');
+  return Array.from(xml.matchAll(/<version>\s*([a-z0-9][a-z0-9._+\-]{0,159})\s*<\/version>/gi), (match) => match[1]);
+}
+
+function selectMavenVersion(catalog, prefix, requested, allowLatest = false) {
+  if (!Array.isArray(catalog)) return undefined;
+  return catalog.find((version) => typeof version === 'string' && version.startsWith(prefix) &&
+    (requested ? version === requested : allowLatest));
+}
+
+module.exports = {
+  installDownload, runInstallPool, installManifest, installVersionMetadata,
+  installForgeCatalog, selectMavenVersion, cachedArtifactMatches,
+};
