@@ -1,5 +1,5 @@
 import {
-  Account,
+  Account, AppUpdateInfo,
   CatalogItem,
   CatalogProgressEvent,
   GameLogEntry,
@@ -190,6 +190,20 @@ export const launcherBridge = {
     return browserState.settings;
   },
 
+  checkForUpdates: async (): Promise<AppUpdateInfo> => {
+    if (window.luminaAPI) return await window.luminaAPI.checkForUpdates();
+    return { status: 'unsupported', currentVersion: '1.0.0', latestVersion: null, releaseUrl: null };
+  },
+
+  downloadUpdate: async (version: string): Promise<{ canceled: boolean; filePath?: string; refreshRequired?: boolean }> => {
+    if (!window.luminaAPI) throw new Error('Disponible dans l’application de bureau.');
+    return window.luminaAPI.downloadUpdate(version);
+  },
+  cancelUpdateDownload: () => window.luminaAPI?.cancelUpdateDownload(),
+  showDownloadedUpdate: () => window.luminaAPI?.showDownloadedUpdate(),
+  onUpdateDownloadProgress: (callback: (data: { percent: number | null }) => void) =>
+    window.luminaAPI?.onUpdateDownloadProgress(callback) || (() => {}),
+
   openExternal: async (url: string) => {
     if (window.luminaAPI) return await window.luminaAPI.openExternal(url);
     window.open(url, '_blank');
@@ -319,6 +333,15 @@ export const launcherBridge = {
     if (window.luminaAPI) return await window.luminaAPI.deleteInstance(instanceId);
     browserState.instances = browserState.instances.filter((i) => i.id !== instanceId);
     return browserState.instances;
+  },
+
+  backupInstance: async (instanceId: string): Promise<{ canceled: boolean; path?: string }> => {
+    if (!window.luminaAPI) throw new Error('La sauvegarde est disponible dans l’application de bureau.');
+    return window.luminaAPI.backupInstance(instanceId);
+  },
+  restoreInstanceBackup: async (): Promise<{ canceled: boolean; instanceId?: string; instances?: MinecraftInstance[] }> => {
+    if (!window.luminaAPI) throw new Error('La restauration est disponible dans l’application de bureau.');
+    return window.luminaAPI.restoreInstanceBackup();
   },
 
   duplicateInstance: async (instanceId: string): Promise<MinecraftInstance[]> => {
@@ -470,6 +493,7 @@ export const launcherBridge = {
   },
 
   // Separate Instance Installation vs Launch
+  cancelInstanceInstall: (instanceId: string) => window.luminaAPI?.cancelInstanceInstall(instanceId),
   installInstance: async (
     instanceId: string
   ): Promise<{ instanceId: string; instances: MinecraftInstance[] }> => {

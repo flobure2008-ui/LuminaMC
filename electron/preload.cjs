@@ -10,7 +10,18 @@ contextBridge.exposeInMainWorld('luminaAPI', {
   // App state & Config
   getInitialData: (compact) => ipcRenderer.invoke('app:getInitialData', compact === true),
   getInstanceCounts: () => ipcRenderer.invoke('app:getInstanceCounts'),
+  getLanguage: () => ipcRenderer.invoke('app:getLanguage'),
+  setLanguage: (language) => ipcRenderer.invoke('app:setLanguage', language),
   saveSettings: (settings) => ipcRenderer.invoke('app:saveSettings', settings),
+  checkForUpdates: () => ipcRenderer.invoke('app:checkForUpdates'),
+  downloadUpdate: (version) => ipcRenderer.invoke('app:downloadUpdate', version),
+  cancelUpdateDownload: () => ipcRenderer.invoke('app:cancelUpdateDownload'),
+  showDownloadedUpdate: () => ipcRenderer.invoke('app:showDownloadedUpdate'),
+  onUpdateDownloadProgress: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('app:updateDownloadProgress', handler);
+    return () => ipcRenderer.removeListener('app:updateDownloadProgress', handler);
+  },
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
   openPath: (targetPath) => ipcRenderer.invoke('app:openPath', targetPath),
   selectFile: (options) => ipcRenderer.invoke('app:selectFile', options),
@@ -34,6 +45,8 @@ contextBridge.exposeInMainWorld('luminaAPI', {
   updateInstance: (instanceId, updates) => ipcRenderer.invoke('instance:update', instanceId, updates),
   deleteInstance: (instanceId) => ipcRenderer.invoke('instance:delete', instanceId),
   duplicateInstance: (instanceId) => ipcRenderer.invoke('instance:duplicate', instanceId),
+  backupInstance: (instanceId) => ipcRenderer.invoke('instance:backup', instanceId),
+  restoreInstanceBackup: () => ipcRenderer.invoke('instance:restoreBackup'),
   openInstanceFolder: (instanceId, subFolder) => ipcRenderer.invoke('instance:openFolder', instanceId, subFolder),
   getInstanceScreenshots: (instanceId) => ipcRenderer.invoke('instance:getScreenshots', instanceId),
   getInstanceContent: (instanceId) => ipcRenderer.invoke('instance:getContent', instanceId),
@@ -60,6 +73,15 @@ contextBridge.exposeInMainWorld('luminaAPI', {
 
   // Separate Instance Installation/Download vs Game Launch & Stop
   installInstance: (instanceId) => ipcRenderer.invoke('game:install', instanceId),
+  cancelInstanceInstall: (instanceId) => ipcRenderer.invoke('game:cancelInstall', instanceId),
+  repairInstance: (instanceId) => ipcRenderer.invoke('game:repair', instanceId),
+  cancelInstanceRepair: (instanceId) => ipcRenderer.invoke('game:cancelRepair', instanceId),
+  getInstanceRepairState: (instanceId) => ipcRenderer.invoke('game:getRepairState', instanceId),
+  onInstanceRepairProgress: (cb) => {
+    const listener = (_event, state) => cb(state);
+    ipcRenderer.on('game:repairProgress', listener);
+    return () => ipcRenderer.removeListener('game:repairProgress', listener);
+  },
   launchInstance: (instanceId) => ipcRenderer.invoke('game:launch', instanceId),
   stopInstance: (instanceId) => ipcRenderer.invoke('game:stop', instanceId),
 

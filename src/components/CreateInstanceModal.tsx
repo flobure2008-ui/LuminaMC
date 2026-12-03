@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import {
   Box,
@@ -134,12 +135,8 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
       <div className="modal-glass" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
           <div>
-            <h2 className="heading-font" style={{ fontSize: 19, fontWeight: 700 }}>
-              Nouvelle Instance Multiversion
-            </h2>
-            <p style={{ color: 'var(--text-secondary)', fontSize: 12.5 }}>
-              Configurez la version Minecraft, le Modloader et la mémoire dédiée
-            </p>
+            <h2 className="heading-font" style={{ fontSize: 19, fontWeight: 700 }}>{tr("Nouvelle Instance Multiversion")}</h2>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 12.5 }}>{tr("Configurez la version Minecraft, le Modloader et la mémoire dédiée")}</p>
           </div>
           <button className="btn btn-glass" style={{ padding: 8 }} onClick={onClose}>
             <X size={16} />
@@ -150,20 +147,16 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
           {/* Name & Icon */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12 }}>
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Nom de l’instance
-              </label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Nom de l’instance")}</label>
               <input
                 className="glass-input"
-                placeholder={`Ex: Survie Moddée ${mcVersion}`}
+                placeholder={tr("Ex: Survie Moddée {0}", mcVersion)}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Couleur
-              </label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Couleur")}</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, height: 39 }}>
                 {ACCENT_COLORS.map((c) => (
                   <button
@@ -191,9 +184,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
 
           {/* Icon selector */}
           <div>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-              Icône de l’instance
-            </label>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Icône de l’instance")}</label>
             <div style={{ display: 'flex', gap: 8 }}>
               {ICON_OPTIONS.map((opt) => {
                 const IconComp = opt.icon;
@@ -219,9 +210,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
 
           {/* Modloader Selection */}
           <div>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>
-              Modloader
-            </label>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>{tr("Modloader")}</label>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8 }}>
               {LOADER_OPTIONS.map((item) => {
                 const active = loader === item.id;
@@ -243,7 +232,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
                       {item.label}
                     </div>
                     <div style={{ fontSize: 10.5, color: active ? item.color : 'var(--text-muted)', marginTop: 2 }}>
-                      {item.badge}
+                      {tr(item.badge)}
                     </div>
                   </button>
                 );
@@ -255,15 +244,14 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
           <div style={{ display: 'grid', gridTemplateColumns: loader === 'vanilla' ? '1fr' : '1.2fr 1fr', gap: 12 }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                  Version de Minecraft {loadingVersions && <RefreshCw size={11} style={{ display: 'inline' }} />}
+                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>{tr("Version de Minecraft") + " "}{loadingVersions && <RefreshCw size={11} style={{ display: 'inline' }} />}
                 </label>
                 <div style={{ display: 'flex', gap: 4 }}>
                   {(
                     [
-                      ['release', 'Releases'],
+                      ['release', tr('Versions stables')],
                       ['snapshot', 'Snapshots'],
-                      ['old', 'Beta/Alpha'],
+                      ['old', tr('Bêta/Alpha')],
                     ] as const
                   ).map(([k, lbl]) => (
                     <button
@@ -323,11 +311,9 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
           <div className="glass-card" style={{ padding: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 600 }}>
-                <Cpu size={15} color="var(--accent-secondary)" /> Mémoire RAM Allouée (Max)
-              </span>
+                <Cpu size={15} color="var(--accent-secondary)" />{" " + tr("Mémoire RAM Allouée (Max)")}</span>
               <span className="glass-pill mono" style={{ color: 'var(--accent-secondary)' }}>
-                {maxRamMb} Mo ({(maxRamMb / 1024).toFixed(1)} Go)
-              </span>
+                {maxRamMb}{" " + tr("Mo (")}{(maxRamMb / 1024).toFixed(1)}{" " + tr("Go)")}</span>
             </div>
             <input
               type="range"
@@ -339,21 +325,19 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
               style={{ width: '100%', accentColor: 'var(--accent-primary)', cursor: 'pointer' }}
             />
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-              <span>2 Go (Léger)</span>
-              <span>4 Go (Recommandé)</span>
-              <span>8 Go (Gros Modpacks)</span>
-              <span>16 Go (Extrême)</span>
+              <span>{tr("2 Go (Léger)")}</span>
+              <span>{tr("4 Go (Recommandé)")}</span>
+              <span>{tr("8 Go (Gros Modpacks)")}</span>
+              <span>{tr("16 Go (Extrême)")}</span>
             </div>
           </div>
 
           {/* Description */}
           <div>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-              Description (optionnel)
-            </label>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Description (optionnel)")}</label>
             <input
               className="glass-input"
-              placeholder="Notes sur vos mods, serveurs ou shaders..."
+              placeholder={tr("Notes sur vos mods, serveurs ou shaders...")}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
@@ -361,11 +345,9 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
 
           {/* Actions */}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
-            <button type="button" className="btn btn-glass" onClick={onClose}>
-              Annuler
-            </button>
+            <button type="button" className="btn btn-glass" onClick={onClose}>{tr("Annuler")}</button>
             <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? 'Création...' : 'Créer l’instance'}
+              {submitting ? tr("Création...") : tr("Créer l’instance")}
             </button>
           </div>
         </form>

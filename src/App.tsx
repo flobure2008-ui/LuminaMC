@@ -1,7 +1,9 @@
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import { tr, localizeAppMessage, useLocale } from './i18n';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Box,
   Check,
+  ChevronDown,
   Clock,
   Compass,
   Cpu,
@@ -37,6 +39,7 @@ import {
   MinecraftInstance,
   WardrobeSkin,
 } from './types/launcher';
+import { RepairInstanceControl } from './components/RepairInstanceControl';
 import { launcherBridge } from './services/bridge';
 const SkinManagerView = lazy(() =>
   import('./components/SkinManagerView').then((module) => ({ default: module.SkinManagerView }))
@@ -63,19 +66,36 @@ const SettingsView = lazy(() =>
 type NavTab = 'home' | 'instances' | 'explore' | 'skins' | 'accounts' | 'console' | 'settings';
 
 const getInstanceReadinessLabel = (instance: MinecraftInstance) => {
-  if (instance.isInstalled) return '✓ Prête';
-  return instance.playtimeMinutes > 0 ? 'À réinstaller' : 'À télécharger';
+  if (instance.isInstalled) return tr("✓ Prête");
+  return instance.playtimeMinutes > 0 ? tr("À réinstaller") : tr("À télécharger");
 };
 
 const getInstanceInstallActionLabel = (instance: MinecraftInstance) =>
-  instance.playtimeMinutes > 0 ? 'Réinstaller' : 'Télécharger';
+  instance.playtimeMinutes > 0 ? tr("Réinstaller") : tr("Télécharger");
 
 export const App: React.FC = () => {
+  const { hydrateLanguage } = useLocale();
+  const [instanceMenuOpen, setInstanceMenuOpen] = useState(false);
+  const instanceMenuRef = useRef<HTMLDivElement>(null);
+  const instanceTriggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!instanceMenuOpen) return;
+    const closeOnOutside = (event: PointerEvent) => {
+      if (!instanceMenuRef.current?.contains(event.target as Node)) setInstanceMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutside);
+    return () => document.removeEventListener('pointerdown', closeOnOutside);
+  }, [instanceMenuOpen]);
   const [activeNav, setActiveNav] = useState<NavTab>('home');
   const [instances, setInstances] = useState<MinecraftInstance[]>([]);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('');
   const [inspectingInstanceId, setInspectingInstanceId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
+
+  const openInstanceDetails = (instanceId: string) => {
+    setSelectedInstanceId(instanceId);
+    setInspectingInstanceId(instanceId);
+  };
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
@@ -115,7 +135,10 @@ export const App: React.FC = () => {
     let deferred: number | undefined;
     launcherBridge.getInitialData(true).then((data) => {
       if (cancelled) return;
-      if (data.config?.settings) setSettings(data.config.settings);
+      if (data.config?.settings) {
+        hydrateLanguage(data.config.settings.language);
+        setSettings(data.config.settings);
+      }
       if (data.config?.accounts) setAccounts(data.config.accounts);
       if (data.config?.activeAccountId) setActiveAccountId(data.config.activeAccountId);
       if (data.config?.wardrobe) setWardrobe(data.config.wardrobe);
@@ -224,6 +247,11 @@ export const App: React.FC = () => {
     instances.find((i) => i.id === inspectingInstanceId) || null;
 
   const handleInstall = async (instanceId: string) => {
+    setGameProgressMap((previous) => {
+      const next = { ...previous };
+      delete next[instanceId];
+      return next;
+    });
     try {
       setInstallingIds((prev) => (prev.includes(instanceId) ? prev : [...prev, instanceId]));
       const res = await launcherBridge.installInstance(instanceId);
@@ -231,7 +259,7 @@ export const App: React.FC = () => {
         setInstances(res.instances);
       }
     } catch (err: any) {
-      alert(`Erreur lors du téléchargement de l’instance : ${err.message}`);
+      alert(tr("Erreur lors du téléchargement de l’instance : {0}", localizeAppMessage(String(err.message))));
     } finally {
       setInstallingIds((prev) => prev.filter((id) => id !== instanceId));
     }
@@ -241,7 +269,7 @@ export const App: React.FC = () => {
     try {
       await launcherBridge.launchInstance(instanceId);
     } catch (err: any) {
-      alert(`Erreur au lancement : ${err.message}`);
+      alert(tr("Erreur au lancement : {0}", localizeAppMessage(String(err.message))));
     }
   };
 
@@ -257,7 +285,17 @@ export const App: React.FC = () => {
         if (res.instanceId) setSelectedInstanceId(res.instanceId);
       }
     } catch (err: any) {
-      alert(`Erreur lors de l'import du Modpack : ${err.message}`);
+      alert(tr("Erreur lors de l'import du Modpack : {0}", localizeAppMessage(String(err.message))));
+    }
+  };
+
+  const handleRestoreBackup = async () => {
+    try {
+      const result = await launcherBridge.restoreInstanceBackup();
+      if (result.instances) setInstances(result.instances);
+      if (result.instanceId) setSelectedInstanceId(result.instanceId);
+    } catch (error) {
+      alert(tr("Restauration impossible : {0}", localizeAppMessage(String(error instanceof Error ? error.message : 'erreur inconnue'))));
     }
   };
 
@@ -283,7 +321,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="app-shell" data-accent={settings.themeAccent || 'indigo'}>
+    <div className="app-shell" data-accent={settings.themeAccent || 'indigo'} data-motion={settings.animationsEnabled === false ? 'reduced' : 'full'}>
       {/* Ambient Glassmorphism Aurora Background */}
       <div className="ambient-canvas">
         <div className="ambient-orb orb-1" />
@@ -348,7 +386,7 @@ export const App: React.FC = () => {
             className="btn btn-glass"
             style={{ padding: 6, borderRadius: 7 }}
             onClick={() => launcherBridge.minimizeWindow()}
-            title="Réduire"
+            title={tr("Réduire")}
           >
             <Minus size={13} />
           </button>
@@ -356,7 +394,7 @@ export const App: React.FC = () => {
             className="btn btn-glass"
             style={{ padding: 6, borderRadius: 7 }}
             onClick={() => launcherBridge.maximizeWindow()}
-            title="Agrandir"
+            title={tr("Agrandir")}
           >
             <Maximize2 size={13} />
           </button>
@@ -364,7 +402,7 @@ export const App: React.FC = () => {
             className="btn btn-danger"
             style={{ padding: 6, borderRadius: 7 }}
             onClick={() => launcherBridge.closeWindow()}
-            title="Fermer"
+            title={tr("Fermer")}
           >
             <X size={13} />
           </button>
@@ -397,7 +435,7 @@ export const App: React.FC = () => {
               }}
             >
               <Home size={17} className="nav-icon" />
-              <span>Accueil & Jeu</span>
+              <span>{tr("Accueil & Jeu")}</span>
             </button>
 
             <button
@@ -424,7 +462,7 @@ export const App: React.FC = () => {
               onClick={() => setActiveNav('skins')}
             >
               <User size={17} className="nav-icon" />
-              <span>Skins 3D & Garde-Robe</span>
+              <span>{tr("Skins 3D & Garde-Robe")}</span>
             </button>
 
             <button
@@ -432,7 +470,7 @@ export const App: React.FC = () => {
               onClick={() => setActiveNav('accounts')}
             >
               <Users size={17} className="nav-icon" />
-              <span>Comptes MS & Offline</span>
+              <span>{tr("Comptes MS & Offline")}</span>
             </button>
 
             <button
@@ -440,7 +478,7 @@ export const App: React.FC = () => {
               onClick={() => setActiveNav('console')}
             >
               <Terminal size={17} className="nav-icon" />
-              <span style={{ flex: 1 }}>Console Live</span>
+              <span style={{ flex: 1 }}>{tr("Console Live")}</span>
               {(runningIds.length > 0 || installingIds.length > 0) && (
                 <span
                   style={{
@@ -459,50 +497,36 @@ export const App: React.FC = () => {
               onClick={() => setActiveNav('settings')}
             >
               <Settings size={17} className="nav-icon" />
-              <span>Paramètres & Java</span>
+              <span>{tr("Paramètres")}</span>
             </button>
           </div>
 
           {/* Bottom Quick Launch / Install Card inside Sidebar */}
           {activeInstance && (
             <div
-              className="glass-card"
-              style={{
-                padding: 13,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-                background: 'rgba(12, 17, 30, 0.72)',
-              }}
+              className="glass-card quick-instance-card"
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>
-                  INSTANCE SÉLECTIONNÉE
-                </span>
+              <div className="quick-instance-header">
+                <span className="quick-instance-label">{tr("INSTANCE SÉLECTIONNÉE")}</span>
                 <span
-                  className="glass-pill mono"
-                  style={{
-                    fontSize: 10,
-                    padding: '1px 6px',
-                    color: activeInstance.isInstalled ? '#34d399' : '#fbbf24',
-                  }}
+                  className={`quick-instance-status ${activeInstance.isInstalled ? 'ready' : ''}`}
                 >
                   {getInstanceReadinessLabel(activeInstance)}
                 </span>
               </div>
 
-              <select
-                className="glass-select"
-                style={{ padding: '7px 10px', fontSize: 12.5, fontWeight: 600 }}
-                value={activeInstance.id}
-                onChange={(e) => setSelectedInstanceId(e.target.value)}
-              >
-                {instances.map((inst) => (
-                  <option key={inst.id} value={inst.id}>
-                    {inst.name} ({inst.mcVersion})
-                  </option>
-                ))}
-              </select>
+              <div className="quick-instance-menu" ref={instanceMenuRef} onKeyDown={(event) => {
+                if (event.key === 'Escape' && instanceMenuOpen) { event.preventDefault(); setInstanceMenuOpen(false); instanceTriggerRef.current?.focus(); }
+              }}>
+                <button ref={instanceTriggerRef} type="button" className="quick-instance-trigger" aria-expanded={instanceMenuOpen} aria-controls="quick-instance-options" onClick={() => setInstanceMenuOpen(!instanceMenuOpen)}>
+                  <span>{activeInstance.name} ({activeInstance.mcVersion})</span><ChevronDown size={15} className={instanceMenuOpen ? 'open' : ''} />
+                </button>
+                {instanceMenuOpen && <div id="quick-instance-options" className="quick-instance-options" role="group" aria-label={tr("Choisir une instance")}>
+                  {instances.map((inst) => <button key={inst.id} type="button" className={`quick-instance-option ${inst.id === activeInstance.id ? 'selected' : ''}`} aria-pressed={inst.id === activeInstance.id} onClick={() => { setSelectedInstanceId(inst.id); setInstanceMenuOpen(false); instanceTriggerRef.current?.focus(); }}>
+                    <span>{inst.name}<small>Minecraft {inst.mcVersion} · {inst.loader}{inst.restoredAt ? ' · ' + tr("Copie restaurée") : ''}</small></span>{inst.id === activeInstance.id && <Check size={15} />}
+                  </button>)}
+                </div>}
+              </div>
 
               {isInstanceRunning(activeInstance.id) ? (
                 <button
@@ -510,16 +534,14 @@ export const App: React.FC = () => {
                   style={{ width: '100%', padding: '10px' }}
                   onClick={() => handleStop(activeInstance.id)}
                 >
-                  <Square size={14} fill="currentColor" /> Arrêter le jeu
-                </button>
+                  <Square size={14} fill="currentColor" />{" " + tr("Arrêter le jeu")}</button>
               ) : isInstanceInstalling(activeInstance.id) ? (
                 <button
-                  className="btn btn-primary"
+                  className="btn btn-glass"
                   style={{ width: '100%', padding: '10px' }}
-                  disabled
+                  onClick={() => launcherBridge.cancelInstanceInstall(activeInstance.id)}
                 >
-                  <RefreshCw size={14} /> Installation...
-                </button>
+                  <Square size={14} />{" " + tr("Annuler l’installation")}</button>
               ) : !activeInstance.isInstalled ? (
                 <button
                   className="btn btn-primary"
@@ -534,8 +556,7 @@ export const App: React.FC = () => {
                   style={{ width: '100%', justifyContent: 'center', padding: '10px 14px', fontSize: 13.5 }}
                   onClick={() => handleLaunch(activeInstance.id)}
                 >
-                  <Play size={15} fill="currentColor" /> LANCER LE JEU
-                </button>
+                  <Play size={15} fill="currentColor" />{" " + tr("LANCER LE JEU")}</button>
               )}
             </div>
           )}
@@ -609,8 +630,7 @@ export const App: React.FC = () => {
                                 color: '#34d399',
                               }}
                             >
-                              <Check size={11} /> Instance téléchargée & prête
-                            </span>
+                              <Check size={11} />{" " + tr("Instance téléchargée & prête")}</span>
                           ) : (
                             <span
                               className="glass-pill"
@@ -626,16 +646,14 @@ export const App: React.FC = () => {
                                 <Download size={11} />
                               )}{' '}
                               {activeInstance.playtimeMinutes > 0
-                                ? 'Réinstallation requise'
-                                : 'Téléchargement requis'}
+                                ? tr("Réinstallation requise")
+                                : tr("Téléchargement requis")}
                             </span>
                           )}
                           <span className="glass-pill mono" style={{ color: 'var(--text-secondary)' }}>
-                            <Cpu size={11} /> {(activeInstance.maxRamMb / 1024).toFixed(1)} Go RAM
-                          </span>
+                            <Cpu size={11} /> {(activeInstance.maxRamMb / 1024).toFixed(1)}{" " + tr("Go RAM")}</span>
                           <span className="glass-pill" style={{ color: 'var(--text-secondary)' }}>
-                            <Clock size={11} /> {activeInstance.playtimeMinutes || 0} min jouées
-                          </span>
+                            <Clock size={11} /> {activeInstance.playtimeMinutes || 0}{" " + tr("min jouées")}</span>
                         </div>
 
                         <h1 className="heading-font" style={{ fontSize: 30, fontWeight: 800, lineHeight: 1.15 }}>
@@ -650,7 +668,7 @@ export const App: React.FC = () => {
                           <button
                             className="btn btn-glass"
                             onClick={() => {
-                              setInspectingInstanceId(activeInstance.id);
+                              openInstanceDetails(activeInstance.id);
                               setActiveNav('instances');
                             }}
                           >
@@ -669,24 +687,22 @@ export const App: React.FC = () => {
                             onClick={() => openExplorerFor(activeInstance.id, 'resourcepack')}
                           >
                             <Palette size={14} color="#ec4899" />
-                            {activeInstance.counts?.resourcepacks ?? '…'} Packs de Textures
-                          </button>
+                            {activeInstance.counts?.resourcepacks ?? '…'}{" " + tr("Packs de ressources")}</button>
                           <button
                             className="btn btn-glass"
                             onClick={() => openExplorerFor(activeInstance.id, 'datapack')}
                           >
                             <Layers size={14} color="#a855f7" />
-                            {activeInstance.counts?.datapacks ?? '…'} Datapacks
+                            {activeInstance.counts?.datapacks ?? '…'}{" " + tr("Packs de données")}
                           </button>
                           <button
                             className="btn btn-glass"
                             onClick={() => {
-                              setInspectingInstanceId(activeInstance.id);
+                              openInstanceDetails(activeInstance.id);
                               setActiveNav('instances');
                             }}
                           >
-                            <Settings size={14} /> Réglages & Contenu
-                          </button>
+                            <Settings size={14} />{" " + tr("Réglages & Contenu")}</button>
                         </div>
                       </div>
 
@@ -706,16 +722,14 @@ export const App: React.FC = () => {
                             style={{ padding: '14px 30px', fontSize: 15 }}
                             onClick={() => handleStop(activeInstance.id)}
                           >
-                            <Square size={17} fill="currentColor" /> ARRÊTER MINECRAFT
-                          </button>
+                            <Square size={17} fill="currentColor" />{" " + tr("ARRÊTER MINECRAFT")}</button>
                         ) : isInstanceInstalling(activeInstance.id) ? (
                           <button
-                            className="btn btn-primary"
+                            className="btn btn-glass"
                             style={{ padding: '14px 28px', fontSize: 15 }}
-                            disabled
+                            onClick={() => launcherBridge.cancelInstanceInstall(activeInstance.id)}
                           >
-                            <RefreshCw size={17} /> TÉLÉCHARGEMENT EN COURS...
-                          </button>
+                            <Square size={17} />{" " + tr("ANNULER L’INSTALLATION")}</button>
                         ) : !activeInstance.isInstalled ? (
                           <button
                             className="btn-launch"
@@ -724,24 +738,16 @@ export const App: React.FC = () => {
                             }}
                             onClick={() => handleInstall(activeInstance.id)}
                           >
-                            <Download size={18} /> {getInstanceInstallActionLabel(activeInstance).toUpperCase()} L’INSTANCE
-                          </button>
+                            <Download size={18} /> {getInstanceInstallActionLabel(activeInstance).toUpperCase()}{" " + tr("L’INSTANCE")}</button>
                         ) : (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <button
-                              className="btn btn-glass"
-                              style={{ padding: '13px 16px' }}
-                              onClick={() => handleInstall(activeInstance.id)}
-                              title="Vérifier ou re-télécharger les fichiers de l'instance"
-                            >
-                              <Download size={16} /> Vérifier fichiers
-                            </button>
+                            <RepairInstanceControl instanceId={activeInstance.id}
+                              onRepaired={() => void launcherBridge.getInitialData().then(({ instances }) => setInstances(instances))} />
                             <button
                               className="btn-launch"
                               onClick={() => handleLaunch(activeInstance.id)}
                             >
-                              <Play size={18} fill="currentColor" /> LANCER LE JEU
-                            </button>
+                              <Play size={18} fill="currentColor" />{" " + tr("LANCER LE JEU")}</button>
                           </div>
                         )}
 
@@ -749,8 +755,7 @@ export const App: React.FC = () => {
                           className="btn btn-glass"
                           onClick={() => launcherBridge.openInstanceFolder(activeInstance.id)}
                         >
-                          <FolderOpen size={14} /> Ouvrir le dossier .minecraft de l’instance
-                        </button>
+                          <FolderOpen size={14} />{" " + tr("Ouvrir le dossier .minecraft de l’instance")}</button>
                       </div>
                     </div>
 
@@ -776,11 +781,12 @@ export const App: React.FC = () => {
                                 fontWeight: 600,
                               }}
                             >
-                              {gameStateMap[activeInstance.id].message || 'Opération en cours...'}
+                              {localizeAppMessage(gameStateMap[activeInstance.id].message || 'Opération en cours...')}
                             </span>
+                            {gameStateMap[activeInstance.id].status === 'error' && <button type="button" className="btn btn-glass" onClick={() => setActiveNav('console')}>{tr("Ouvrir la console")}</button>}
                             {gameProgressMap[activeInstance.id] && (
                               <span className="mono">
-                                {gameProgressMap[activeInstance.id].type} ({gameProgressMap[activeInstance.id].task}/
+                                {localizeAppMessage(gameProgressMap[activeInstance.id].type)} ({gameProgressMap[activeInstance.id].task}/
                                 {gameProgressMap[activeInstance.id].total}) •{' '}
                                 {gameProgressMap[activeInstance.id].percent}%
                               </span>
@@ -806,17 +812,15 @@ export const App: React.FC = () => {
 
                 {/* Quick Ecosystem Hub (Mods, Shaders, Texture Packs, Datapacks, Modpacks) */}
                 <div>
-                  <h2 className="heading-font" style={{ fontSize: 17, fontWeight: 700, marginBottom: 12 }}>
-                    Catalogue Rapide — Modrinth & CurseForge
-                  </h2>
+                  <h2 className="heading-font" style={{ fontSize: 17, fontWeight: 700, marginBottom: 12 }}>{tr("Catalogue Rapide — Modrinth & CurseForge")}</h2>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 12 }}>
                     {(
                       [
                         { id: 'mod', title: 'Mods', sub: 'Fabric, NeoForge, Forge, Quilt', icon: Box, color: '#38bdf8' },
                         { id: 'shader', title: 'Shaders', sub: 'Iris, Complementary, BSL...', icon: Sparkles, color: '#f59e0b' },
-                        { id: 'resourcepack', title: 'Textures', sub: 'Packs HD, PBR, Faithless...', icon: Palette, color: '#ec4899' },
-                        { id: 'datapack', title: 'Datapacks', sub: 'Terralith, Donjons, Structures', icon: Layers, color: '#a855f7' },
-                        { id: 'modpack', title: 'Modpacks', sub: 'Packs complets 1-clic', icon: Package, color: '#10b981' },
+                        { id: 'resourcepack', title: 'Textures', sub: tr("Packs HD, PBR, Faithless..."), icon: Palette, color: '#ec4899' },
+                        { id: 'datapack', title: tr("Packs de données"), sub: tr("Terralith, Donjons, Structures"), icon: Layers, color: '#a855f7' },
+                        { id: 'modpack', title: 'Modpacks', sub: tr("Packs complets 1-clic"), icon: Package, color: '#10b981' },
                       ] as const
                     ).map((card) => {
                       const IconComp = card.icon;
@@ -856,16 +860,13 @@ export const App: React.FC = () => {
                 {/* All Instances Grid */}
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                    <h2 className="heading-font" style={{ fontSize: 17, fontWeight: 700 }}>
-                      Vos Instances ({instances.length})
+                    <h2 className="heading-font" style={{ fontSize: 17, fontWeight: 700 }}>{tr("Vos Instances (")}{instances.length})
                     </h2>
                     <div style={{ display: 'flex', gap: 8 }}>
                       <button className="btn btn-glass" onClick={handleImportModpack}>
-                        <Upload size={14} /> Importer Modpack (.mrpack)
-                      </button>
+                        <Upload size={14} />{" " + tr("Importer Modpack (.mrpack)")}</button>
                       <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
-                        <Plus size={15} /> Nouvelle Instance
-                      </button>
+                        <Plus size={15} />{" " + tr("Nouvelle Instance")}</button>
                     </div>
                   </div>
 
@@ -937,10 +938,10 @@ export const App: React.FC = () => {
                               style={{ padding: '6px 9px' }}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setInspectingInstanceId(inst.id);
+                                openInstanceDetails(inst.id);
                                 setActiveNav('instances');
                               }}
-                              title="Gérer les mods, shaders et réglages de cette instance"
+                              title={tr("Gérer les mods, shaders et réglages de cette instance")}
                             >
                               <Settings size={14} />
                             </button>
@@ -1009,8 +1010,7 @@ export const App: React.FC = () => {
                                   handleLaunch(inst.id);
                                 }}
                               >
-                                <Play size={12} fill="currentColor" /> Lancer
-                              </button>
+                                <Play size={12} fill="currentColor" />{" " + tr("Lancer")}</button>
                             )}
                           </div>
                         </div>
@@ -1027,11 +1027,13 @@ export const App: React.FC = () => {
             {activeNav === 'instances' && (
               <>
                 {inspectingInstance ? (
-                  <Suspense fallback={<div role="status">Chargement des détails de l’instance…</div>}>
+                  <Suspense fallback={<div role="status">{tr("Chargement des détails de l’instance…")}</div>}>
                     <InstanceDetailView
                       instance={inspectingInstance}
                       isRunning={isInstanceRunning(inspectingInstance.id)}
                       isInstalling={isInstanceInstalling(inspectingInstance.id)}
+                      gameMessage={gameStateMap[inspectingInstance.id]?.message}
+                      gamePercent={gameProgressMap[inspectingInstance.id]?.percent}
                       onBack={() => setInspectingInstanceId(null)}
                       onInstall={handleInstall}
                       onLaunch={handleLaunch}
@@ -1044,20 +1046,16 @@ export const App: React.FC = () => {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                       <div>
-                        <h2 className="heading-font" style={{ fontSize: 22, fontWeight: 800 }}>
-                          Gestionnaire d’Instances Multiversion
-                        </h2>
-                        <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-                          Téléchargez d’abord une instance en 1 clic, puis lancez-la instantanément ou gérez ses Mods, Shaders, Textures et Réglages.
-                        </p>
+                        <h2 className="heading-font" style={{ fontSize: 22, fontWeight: 800 }}>{tr("Gestionnaire d’Instances Multiversion")}</h2>
+                        <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{tr("Téléchargez d’abord une instance en 1 clic, puis lancez-la instantanément ou gérez ses Mods, Shaders, Textures et Réglages.")}</p>
                       </div>
                       <div style={{ display: 'flex', gap: 10 }}>
+                        <button className="btn btn-glass" onClick={handleRestoreBackup}>
+                          <FolderOpen size={15} />{" " + tr("Restaurer une sauvegarde")}</button>
                         <button className="btn btn-glass" onClick={handleImportModpack}>
-                          <Upload size={15} /> Importer un Modpack (.mrpack)
-                        </button>
+                          <Upload size={15} />{" " + tr("Importer un Modpack (.mrpack)")}</button>
                         <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
-                          <Plus size={16} /> Créer une Instance
-                        </button>
+                          <Plus size={16} />{" " + tr("Créer une Instance")}</button>
                       </div>
                     </div>
 
@@ -1088,7 +1086,7 @@ export const App: React.FC = () => {
                                 <Sparkles size={22} color={inst.accentColor || '#6366f1'} />
                               </div>
                               <div style={{ flex: 1 }}>
-                                <h3 style={{ fontSize: 16, fontWeight: 700 }}>{inst.name}</h3>
+                                <h3 style={{ fontSize: 16, fontWeight: 700 }}>{inst.name}</h3>{inst.restoredAt && <span className="glass-pill">{tr("Copie restaurée")}</span>}
                                 <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
                                   <span className="glass-pill mono" style={{ fontSize: 10.5 }}>
                                     MC {inst.mcVersion}
@@ -1115,7 +1113,7 @@ export const App: React.FC = () => {
                             {installing && (
                               <div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--accent-secondary)', marginBottom: 4 }}>
-                                  <span>{gameStateMap[inst.id]?.message || 'Téléchargement...'}</span>
+                                  <span>{localizeAppMessage(gameStateMap[inst.id]?.message || 'Téléchargement...')}</span>
                                   <span className="mono">{gameProgressMap[inst.id]?.percent ?? 0}%</span>
                                 </div>
                                 <div className="progress-track">
@@ -1153,7 +1151,7 @@ export const App: React.FC = () => {
                               </div>
                               <div>
                                 <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.datapacks ?? '…'}</div>
-                                <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>Datapacks</div>
+                                <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>{tr("Packs de données")}</div>
                               </div>
                             </div>
 
@@ -1161,22 +1159,19 @@ export const App: React.FC = () => {
                               <button
                                 className="btn btn-glass"
                                 style={{ flex: 1 }}
-                                onClick={() => setInspectingInstanceId(inst.id)}
+                                onClick={() => openInstanceDetails(inst.id)}
                               >
-                                <Settings size={14} /> Contenu & Réglages
-                              </button>
+                                <Settings size={14} />{" " + tr("Contenu & Réglages")}</button>
 
                               {running ? (
                                 <button
                                   className="btn btn-danger"
                                   onClick={() => handleStop(inst.id)}
                                 >
-                                  <Square size={14} fill="currentColor" /> Arrêter
-                                </button>
+                                  <Square size={14} fill="currentColor" />{" " + tr("Arrêter")}</button>
                               ) : installing ? (
                                 <button className="btn btn-glass" disabled>
-                                  <RefreshCw size={14} /> Installation...
-                                </button>
+                                  <RefreshCw size={14} />{" " + tr("Installation...")}</button>
                               ) : !inst.isInstalled ? (
                                 <button
                                   className="btn btn-primary"
@@ -1195,8 +1190,7 @@ export const App: React.FC = () => {
                                     handleLaunch(inst.id);
                                   }}
                                 >
-                                  <Play size={14} fill="currentColor" /> Lancer
-                                </button>
+                                  <Play size={14} fill="currentColor" />{" " + tr("Lancer")}</button>
                               )}
                             </div>
                           </div>
@@ -1212,7 +1206,7 @@ export const App: React.FC = () => {
             {/* TAB: EXPLORE MODRINTH & CURSEFORGE */}
             {/* ============================================================== */}
             {activeNav === 'explore' && (
-              <Suspense fallback={<div role="status">Chargement du catalogue…</div>}>
+              <Suspense fallback={<div role="status">{tr("Chargement du catalogue…")}</div>}>
                 <CatalogExplorerView
                   instances={instances}
                   selectedInstanceId={selectedInstanceId}
@@ -1228,7 +1222,7 @@ export const App: React.FC = () => {
             {/* TAB: 3D SKIN STUDIO & WARDROBE */}
             {/* ============================================================== */}
             {activeNav === 'skins' && (
-              <Suspense fallback={<div role="status">Chargement du studio de skins…</div>}>
+              <Suspense fallback={<div role="status">{tr("Chargement du studio de skins…")}</div>}>
                 <SkinManagerView
                   activeAccount={activeAccount}
                   wardrobe={wardrobe}
@@ -1245,7 +1239,7 @@ export const App: React.FC = () => {
             {/* TAB: ACCOUNTS (MICROSOFT OAUTH & OFFLINE) */}
             {/* ============================================================== */}
             {activeNav === 'accounts' && (
-              <Suspense fallback={<div role="status">Chargement des comptes…</div>}>
+              <Suspense fallback={<div role="status">{tr("Chargement des comptes…")}</div>}>
                 <AccountsView
                   accounts={accounts}
                   activeAccountId={activeAccountId}
@@ -1261,7 +1255,7 @@ export const App: React.FC = () => {
             {/* TAB: LIVE CONSOLE LOGS */}
             {/* ============================================================== */}
             {activeNav === 'console' && (
-              <Suspense fallback={<div role="status">Chargement de la console…</div>}>
+              <Suspense fallback={<div role="status">{tr("Chargement de la console…")}</div>}>
                 <ConsoleLogsView
                   logs={logs}
                   instances={instances}
@@ -1274,7 +1268,7 @@ export const App: React.FC = () => {
             {/* TAB: SETTINGS & JAVA MANAGER */}
             {/* ============================================================== */}
             {activeNav === 'settings' && (
-              <Suspense fallback={<div role="status">Chargement des paramètres…</div>}>
+              <Suspense fallback={<div role="status">{tr("Chargement des paramètres…")}</div>}>
                 <SettingsView
                   settings={settings}
                   javaProgress={javaProgress}
@@ -1289,7 +1283,7 @@ export const App: React.FC = () => {
 
       {/* Create Instance Modal */}
       {showCreateModal && (
-        <Suspense fallback={<div role="status">Chargement du formulaire…</div>}>
+        <Suspense fallback={<div role="status">{tr("Chargement du formulaire…")}</div>}>
           <CreateInstanceModal
             onClose={() => setShowCreateModal(false)}
             onCreated={(newList) => {

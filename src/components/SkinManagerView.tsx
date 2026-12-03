@@ -1,3 +1,4 @@
+import { localizeAppMessage, tr } from '../i18n';
 import React, { useState } from 'react';
 import {
   Check,
@@ -33,7 +34,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
   );
   const [previewCapeUrl, setPreviewCapeUrl] = useState<string | null>(null);
   const [variant, setVariant] = useState<'classic' | 'slim'>(activeAccount?.skinVariant || 'classic');
-  const [skinName, setSkinName] = useState<string>(activeAccount?.username || 'Skin Actif');
+  const [skinName, setSkinName] = useState<string>(activeAccount?.username || tr("Skin Actif"));
 
   const [animation, setAnimation] = useState<SkinAnimationType>('idle');
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
@@ -58,7 +59,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
       setPreviewSkinUrl(res.skinUrl);
       setPreviewCapeUrl(res.capeUrl || null);
       setVariant(res.variant || 'classic');
-      setSkinName(`Skin de ${res.username}`);
+      setSkinName(tr("Skin de {0}", res.username));
       showToast('success', `Skin de ${res.username} chargé en 3D !`);
     } catch (err: any) {
       showToast('error', err.message || 'Impossible de récupérer ce joueur.');
@@ -72,14 +73,14 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
     if (res) {
       setPreviewSkinUrl(res.skinUrl);
       setPreviewCapeUrl(null);
-      setSkinName(res.name || 'Skin Importé');
+      setSkinName(res.name || tr("Skin Importé"));
       showToast('success', `Fichier "${res.name}.png" chargé !`);
     }
   };
 
   const handleSaveWardrobe = async () => {
     const list = await launcherBridge.saveSkinToWardrobe({
-      name: skinName || 'Skin Personnalisé',
+      name: skinName || tr("Skin Personnalisé"),
       variant,
       skinUrl: previewSkinUrl,
       capeUrl: previewCapeUrl,
@@ -137,8 +138,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
         <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <div style={{ fontWeight: 700, fontSize: 15 }}>{skinName}</div>
-            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-              Modèle : {variant === 'slim' ? 'Slim (Alex 3px)' : 'Classic (Steve 4px)'}
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>{tr("Modèle :") + " "}{variant === 'slim' ? 'Slim (Alex 3px)' : 'Classic (Steve 4px)'}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
@@ -146,7 +146,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
               className={`btn ${autoRotate ? 'btn-primary' : 'btn-glass'}`}
               style={{ padding: 7 }}
               onClick={() => setAutoRotate(!autoRotate)}
-              title="Rotation automatique"
+              title={tr("Rotation automatique")}
             >
               <RotateCw size={14} />
             </button>
@@ -154,7 +154,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
               className={`btn ${showOuterLayer ? 'btn-primary' : 'btn-glass'}`}
               style={{ padding: 7 }}
               onClick={() => setShowOuterLayer(!showOuterLayer)}
-              title="Afficher/Masquer la seconde couche (Chapeau / Veste)"
+              title={tr("Afficher/Masquer la seconde couche (Chapeau / Veste)")}
             >
               <Eye size={14} />
             </button>
@@ -177,11 +177,11 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
         <div className="segmented-tabs" style={{ width: '100%', justifyContent: 'center' }}>
           {(
             [
-              ['idle', 'Repos'],
-              ['walk', 'Marche'],
-              ['run', 'Course'],
-              ['fly', 'Vol'],
-              ['none', 'Statique'],
+              ['idle', tr("Repos")],
+              ['walk', tr("Marche")],
+              ['run', tr("Course")],
+              ['fly', tr("Vol")],
+              ['none', tr("Statique")],
             ] as const
           ).map(([animKey, label]) => (
             <button
@@ -201,16 +201,12 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
             type="button"
             className={`btn ${variant === 'classic' ? 'btn-primary' : 'btn-glass'}`}
             onClick={() => setVariant('classic')}
-          >
-            Bras Classiques (4px)
-          </button>
+          >{tr("Bras Classiques (4px)")}</button>
           <button
             type="button"
             className={`btn ${variant === 'slim' ? 'btn-primary' : 'btn-glass'}`}
             onClick={() => setVariant('slim')}
-          >
-            Bras Fins / Slim (3px)
-          </button>
+          >{tr("Bras Fins / Slim (3px)")}</button>
         </div>
 
         {/* Apply & Save Buttons */}
@@ -221,16 +217,15 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
             disabled={applying}
             onClick={handleApplyToAccount}
           >
-            <Check size={15} /> {applying ? 'Application...' : 'Équiper sur mon compte'}
+            <Check size={15} /> {applying ? tr("Application...") : tr("Équiper sur mon compte")}
           </button>
           <button
             className="btn btn-glass"
             style={{ padding: '11px 14px' }}
             onClick={handleSaveWardrobe}
-            title="Sauvegarder dans la Garde-Robe"
+            title={tr("Sauvegarder dans la Garde-Robe")}
           >
-            <Plus size={16} /> Garde-Robe
-          </button>
+            <Plus size={16} />{" " + tr("Garde-Robe")}</button>
         </div>
       </div>
 
@@ -250,7 +245,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
               fontWeight: 500,
             }}
           >
-            {statusMessage.text}
+            {localizeAppMessage(statusMessage.text)}
           </div>
         )}
 
@@ -258,16 +253,11 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
         <div className="glass-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
             <div>
-              <h3 className="heading-font" style={{ fontSize: 17, fontWeight: 700 }}>
-                Importer un Skin ou Récupérer via Pseudo Mojang
-              </h3>
-              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                Chargez une texture <code className="mono">.png</code> (64x64) ou entrez le pseudo d’un joueur Minecraft.
-              </p>
+              <h3 className="heading-font" style={{ fontSize: 17, fontWeight: 700 }}>{tr("Importer un Skin ou Récupérer via Pseudo Mojang")}</h3>
+              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{tr("Chargez une texture") + " "}<code className="mono">.png</code>{" " + tr("(64x64) ou entrez le pseudo d’un joueur Minecraft.")}</p>
             </div>
             <button className="btn btn-primary" onClick={handleImportPng}>
-              <Upload size={15} /> Importer un fichier .PNG
-            </button>
+              <Upload size={15} />{" " + tr("Importer un fichier .PNG")}</button>
           </div>
 
           <form onSubmit={handleFetchPlayer} style={{ display: 'flex', gap: 10 }}>
@@ -285,13 +275,13 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
               <input
                 className="glass-input"
                 style={{ paddingLeft: 38 }}
-                placeholder="Entrer un pseudo Minecraft (ex: Notch, Philza, Grian...)"
+                placeholder={tr("Entrer un pseudo Minecraft (ex: Notch, Philza, Grian...)")}
                 value={playerQuery}
                 onChange={(e) => setPlayerQuery(e.target.value)}
               />
             </div>
             <button type="submit" className="btn btn-glass" disabled={fetchingPlayer}>
-              <User size={15} /> {fetchingPlayer ? 'Recherche...' : 'Charger le Skin'}
+              <User size={15} /> {fetchingPlayer ? tr("Recherche...") : tr("Charger le Skin")}
             </button>
           </form>
         </div>
@@ -300,12 +290,9 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
         <div className="glass-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
-              <h3 className="heading-font" style={{ fontSize: 17, fontWeight: 700 }}>
-                Ma Garde-Robe ({wardrobe.length})
+              <h3 className="heading-font" style={{ fontSize: 17, fontWeight: 700 }}>{tr("Ma Garde-Robe (")}{wardrobe.length})
               </h3>
-              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                Vos skins favoris enregistrés localement pour changer d’apparence en 1 clic.
-              </p>
+              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{tr("Vos skins favoris enregistrés localement pour changer d’apparence en 1 clic.")}</p>
             </div>
           </div>
 
@@ -377,9 +364,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                         setVariant(item.variant);
                         setSkinName(item.name);
                       }}
-                    >
-                      Prévisualiser 3D
-                    </button>
+                    >{tr("Prévisualiser 3D")}</button>
                     <button
                       type="button"
                       className="btn btn-danger"
@@ -388,7 +373,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                         e.stopPropagation();
                         handleDeleteWardrobe(item.id);
                       }}
-                      title="Supprimer de la garde-robe"
+                      title={tr("Supprimer de la garde-robe")}
                     >
                       <Trash2 size={13} />
                     </button>
