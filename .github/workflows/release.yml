@@ -1,13 +1,10 @@
-name: Build & Release LuminaMC
+name: Build LuminaMC Release Candidates
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-windows:
@@ -15,7 +12,9 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -27,34 +26,25 @@ jobs:
         run: npm ci
 
       - name: Build Windows Installer & Portable (.exe)
-        run: npm run dist
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run dist -- --publish never
 
       - name: Upload Windows Installers as Artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: LuminaMC-Windows-Installers
+          if-no-files-found: error
           path: |
             release/*.exe
             release/*.blockmap
-
-      - name: Publish Windows to GitHub Release (on tag)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            release/*.exe
-            release/*.blockmap
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-linux:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -71,30 +61,16 @@ jobs:
         run: npm ci
 
       - name: Build Linux Packages (.AppImage, .deb, .pacman, .rpm, .tar.gz)
-        run: npm run dist:linux-all
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run dist:linux-all -- --publish never
 
       - name: Upload Linux Packages as Artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: LuminaMC-Linux-Packages
+          if-no-files-found: error
           path: |
             release/*.AppImage
             release/*.deb
             release/*.pacman
             release/*.rpm
             release/*.tar.gz
-
-      - name: Publish Linux to GitHub Release (on tag)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            release/*.AppImage
-            release/*.deb
-            release/*.pacman
-            release/*.rpm
-            release/*.tar.gz
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

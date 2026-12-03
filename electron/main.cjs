@@ -1,18 +1,27 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog: nativeDialog, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const https = require('https');
-const http = require('http');
 const { execFile, spawn } = require('child_process');
-const { pipeline } = require('node:stream');
 const openZip = (file) => new (require('adm-zip'))(file);
 const { resolveContainedPath } = require('./path-utils.cjs');
 const { readScreenshotPreviews } = require('./screenshot-gallery.cjs');
 const { readInstanceCounts, startupSummary } = require('./instance-counts.cjs');
 const { RUST_PREVIEW_MIN_FILES, createModInventoryReader, readNodeInventory, resolveInventoryBinary } = require('./inventory.cjs');
-const { publishFileSync, writeJsonSync, publicVersion, requestUrl } = require('./security-io.cjs');
+const { publishFileSync, writeJsonSync, requestUrl } = require('./security-io.cjs');
+const { publicVersion, instanceDirectory, instanceMetadata, officialFetch } = require('./instance-boundary.cjs');
+const { backupInstanceDirectory, restoreInstanceDirectory } = require('./instance-backup.cjs');
+const { installDownload, runInstallPool, installManifest, cachedArtifactMatches } = require('./install-download.cjs');
+const { pipeline: pipelineAsync } = require('node:stream/promises');
+const { Readable, Transform } = require('stream');
+const { checkForUpdates, fetchWindowsReleaseAsset, RELEASES_PAGE } = require('./updater.cjs');
+const { stageVerifiedInstaller, cleanOldInstallerStaging, MAX_INSTALLER_BYTES } = require('./release-install.cjs');
+const { repairInstance: verifyAndRepair } = require('./instance-repair.cjs');
+const { localizeDialog, setLauncherLanguage } = require('./locale.cjs');
+const dialog = localizeDialog(nativeDialog);
+const { waitForGameSpawn, requestGameStop, gameCloseState } = require('./game-process.cjs');
 
 // Fix Windows Chromium disk/GPU cache lock errors ("Unable to move the cache: Accès refusé (0x5)")
 // Preserve permanent userData path BEFORE redirecting volatile Chromium sessionData cache
@@ -24,6 +33,12 @@ if (IS_RUST_PREVIEW) {
   app.setPath('userData', previewDir);
 }
 const PERMANENT_USER_DATA_DIR = app.getPath('userData');
+// Electron scopes the lock to userData. Set the preview path first and leave
+// fixture-supplied paths intact so separate profiles can run independently.
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+  return;
+}
 const rustInventoryBinary = resolveInventoryBinary({
   isPackaged: app.isPackaged, isPreview: IS_RUST_PREVIEW,
   appPath: app.getAppPath(), resourcesPath: process.resourcesPath,
@@ -47,7 +62,10 @@ try {
 } catch {}
 
 let mainWindow = null;
+const backingUpInstances = new Set();
+const changingInstanceContent = new Set();
 const runningGames = new Map(); // instanceId -> childProcess
+const requestedGameStops = new WeakSet();
 
 // Paths initialization
 const getBaseDataDir = () => path.join(PERMANENT_USER_DATA_DIR, 'LuminaData');
@@ -316,6 +334,10 @@ function checkInstanceReadyOnDisk(inst) {
   if (inst.installedSignature && inst.installedSignature !== getInstanceSignature(inst)) {
     return false;
   }
+  try {
+    publicVersion(inst.mcVersion);
+    if (inst.customVersionId) publicVersion(inst.customVersionId);
+  } catch { return false; }
   const sharedRoot = getSharedMcDir();
   const verJson = path.join(sharedRoot, 'versions', inst.mcVersion, `${inst.mcVersion}.json`);
   const verJar = path.join(sharedRoot, 'versions', inst.mcVersion, `${inst.mcVersion}.jar`);
@@ -338,7 +360,7 @@ function fetchJson(url, options = {}, redirects = 0) {
     const reqOptions = {
       method: options.method || 'GET',
       headers: {
-        'User-Agent': 'LuminaMC-Launcher/1.0.0 (contact@luminamc.app)',
+        'User-Agent': `LuminaMC-Launcher/${app.getVersion()} (contact@luminamc.app)`,
         Accept: 'application/json',
         ...(options.headers || {}),
       },
@@ -356,8 +378,12 @@ function fetchJson(url, options = {}, redirects = 0) {
         }
       }
       res.on('error', reject);
+      res.on('aborted', () => reject(new Error('Connexion interrompue.')));
       let raw = '';
-      res.on('data', (chunk) => (raw += chunk));
+      res.on('data', (chunk) => {
+        raw += chunk;
+        if (raw.length > 16 * 1024 * 1024) req.destroy(new Error('Réponse trop volumineuse.'));
+      });
       res.on('end', () => {
         if (res.statusCode >= 200 && res.statusCode < 300) {
           try {
@@ -372,74 +398,11 @@ function fetchJson(url, options = {}, redirects = 0) {
     });
 
     req.on('error', reject);
+    req.setTimeout(30000, () => req.destroy(new Error('Délai de connexion dépassé.')));
     if (options.body) {
       req.write(typeof options.body === 'string' ? options.body : JSON.stringify(options.body));
     }
     req.end();
-  });
-}
-
-// Helper for downloading a file to disk with redirect & progress support
-function downloadFile(url, destPath, onProgress, requiredOrigin) {
-  return new Promise((resolve, reject) => {
-    const dir = path.dirname(destPath);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-
-    const request = (currentUrl, redirects = 0) => {
-      let parsed;
-      try {
-        parsed = requiredOrigin ? requestUrl(currentUrl, requiredOrigin) : new URL(currentUrl);
-      } catch (error) {
-        return reject(error);
-      }
-      const lib = parsed.protocol === 'https:' ? https : http;
-      lib
-        .get(
-          parsed,
-          {
-            headers: {
-              'User-Agent': 'LuminaMC-Launcher/1.0.0 (contact@luminamc.app)',
-            },
-          },
-          (res) => {
-            if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-              res.resume();
-              if (redirects >= 5) return reject(new Error('Too many download redirects'));
-              try {
-                return request(new URL(res.headers.location, parsed), redirects + 1);
-              } catch (error) {
-                return reject(error);
-              }
-            }
-            if (res.statusCode < 200 || res.statusCode >= 300) {
-              res.resume();
-              return reject(new Error(`Download failed with status ${res.statusCode} for ${currentUrl}`));
-            }
-            const totalBytes = parseInt(res.headers['content-length'] || '0', 10);
-            let downloadedBytes = 0;
-            const fileStream = fs.createWriteStream(destPath);
-
-            res.on('data', (chunk) => {
-              downloadedBytes += chunk.length;
-              if (onProgress && totalBytes > 0) {
-                onProgress({
-                  downloadedBytes,
-                  totalBytes,
-                  percent: Math.round((downloadedBytes / totalBytes) * 100),
-                });
-              }
-            });
-
-            pipeline(res, fileStream, (error) => {
-              if (!error) return resolve(destPath);
-              fs.unlink(destPath, () => reject(error));
-            });
-          }
-        )
-        .on('error', reject);
-    };
-
-    request(url);
   });
 }
 
@@ -488,27 +451,34 @@ function createWindow() {
   const devServerUrl = 'http://localhost:5173';
   const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
 
-  mainWindow.webContents.on('did-fail-load', () => {
-    if (fs.existsSync(distIndex)) {
-      mainWindow.loadFile(distIndex);
-    }
-  });
-
-  if (process.env.LUMINA_DEV === '1') {
-    mainWindow.loadURL(devServerUrl).catch(() => {
-      if (fs.existsSync(distIndex)) {
-        mainWindow.loadFile(distIndex);
-      }
+  if (app.isPackaged) {
+    mainWindow.loadFile(distIndex).catch(() => {
+      nativeDialog.showErrorBox('LuminaMC', 'Launcher files could not be loaded. Reinstall LuminaMC from its GitHub release.');
+      app.quit();
     });
+  } else if (process.env.LUMINA_DEV === '1') {
+    mainWindow.loadURL(devServerUrl).catch(() => {
+      if (fs.existsSync(distIndex)) return mainWindow.loadFile(distIndex);
+    }).catch(() => {});
   } else if (fs.existsSync(distIndex)) {
-    mainWindow.loadFile(distIndex);
+    mainWindow.loadFile(distIndex).catch(() => {});
   } else {
-    mainWindow.loadURL(devServerUrl);
+    mainWindow.loadURL(devServerUrl).catch(() => {});
   }
 }
 
 app.whenReady().then(() => {
+  if (process.platform === 'win32') {
+    cleanOldInstallerStaging(getBaseDataDir()).catch(() => {});
+  }
   createWindow();
+
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -538,6 +508,9 @@ ipcMain.handle('window:close', () => {
 });
 
 // App initial state & settings
+ipcMain.handle('app:getLanguage', () => loadConfig().settings?.language === 'en' ? 'en' : 'fr');
+ipcMain.handle('app:setLanguage', (_event, language) => setLauncherLanguage(language));
+
 ipcMain.handle('app:getInitialData', async (_e, compact) => {
   const config = loadConfig();
   const instances = getAllInstances({ compact: compact === true });
@@ -563,8 +536,145 @@ ipcMain.handle('app:saveSettings', async (_e, newSettings) => {
   return cfg.settings;
 });
 
+ipcMain.handle('app:checkForUpdates', () => process.platform === 'win32' && !IS_RUST_PREVIEW
+  ? checkForUpdates(app.getVersion())
+  : { status: 'unsupported', currentVersion: app.getVersion(), latestVersion: null, releaseUrl: null });
+
+let updateDownloadActive = false;
+let updateDownloadController = null;
+let lastDownloadedUpdate = null;
+ipcMain.handle('app:downloadUpdate', async (event, expectedVersion) => {
+  if (process.platform !== 'win32' || IS_RUST_PREVIEW) return { canceled: true };
+  if (updateDownloadActive) throw new Error('Un téléchargement est déjà en cours.');
+  updateDownloadActive = true;
+  const controller = new AbortController();
+  updateDownloadController = controller;
+  let temporaryPath;
+  try {
+    const info = await checkForUpdates(app.getVersion(), true, controller.signal);
+    if (info.status !== 'update-available' || !/^\d+\.\d+\.\d+$/.test(info.latestVersion)) {
+      throw new Error('Aucune mise à jour disponible.');
+    }
+    if (info.latestVersion !== expectedVersion) return { canceled: true, refreshRequired: true };
+    if (!/^sha256:[a-f0-9]{64}$/i.test(info.assetDigest || '')) throw new Error('Empreinte SHA-256 indisponible pour cette version.');
+    if (controller.signal.aborted) return { canceled: true };
+    const filename = `LuminaMC-Setup-${info.latestVersion}.exe`;
+    const choice = await dialog.showSaveDialog(mainWindow, {
+      title: 'Enregistrer la mise à jour LuminaMC',
+      defaultPath: path.join(app.getPath('downloads'), filename),
+      filters: [{ name: 'Installateur Windows', extensions: ['exe'] }],
+    });
+    if (choice.canceled || !choice.filePath || controller.signal.aborted) return { canceled: true };
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]);
+    let response;
+    try {
+      response = await fetchWindowsReleaseAsset(info.releaseUrl, info.latestVersion, { signal });
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
+      throw new Error('Connexion interrompue pendant le téléchargement. Réessaie.');
+    }
+    if (!response.ok || !response.body) throw new Error(`Téléchargement impossible (HTTP ${response.status}).`);
+    const total = Number(response.headers.get('content-length')) || 0;
+    if (total > MAX_INSTALLER_BYTES) {
+      await response.body.cancel().catch(() => {});
+      throw new Error('Installateur GitHub trop volumineux.');
+    }
+    let received = 0;
+    let lastPercent;
+    const hash = crypto.createHash('sha256');
+    const meter = new Transform({ transform(chunk, _encoding, callback) {
+      received += chunk.length;
+      if (received > MAX_INSTALLER_BYTES) return callback(new Error('Installateur GitHub trop volumineux.'));
+      hash.update(chunk);
+      const percent = total ? Math.min(99, Math.floor(received / total * 100)) : null;
+      if (percent !== lastPercent && !event.sender.isDestroyed()) {
+        lastPercent = percent;
+        event.sender.send('app:updateDownloadProgress', { percent });
+      }
+      callback(null, chunk);
+    } });
+    const candidate = `${choice.filePath}.${crypto.randomBytes(8).toString('hex')}.part`;
+    let handle;
+    try {
+      handle = await fs.promises.open(candidate, 'wx');
+      temporaryPath = candidate;
+    } catch {
+      await response.body.cancel().catch(() => {});
+      throw new Error('Impossible d’enregistrer le fichier dans ce dossier. Choisis un autre emplacement.');
+    }
+    try {
+      await pipelineAsync(Readable.fromWeb(response.body), meter, handle.createWriteStream(), { signal });
+    } catch (error) {
+      if (controller.signal.aborted || error.message === 'Installateur GitHub trop volumineux.') throw error;
+      if (error?.syscall || ['ENOSPC', 'EACCES', 'EPERM', 'EIO'].includes(error?.code)) {
+        throw new Error('Impossible d’enregistrer le fichier. Vérifie les droits et l’espace disponible.');
+      }
+      throw new Error('Connexion interrompue pendant le téléchargement. Réessaie.');
+    } finally {
+      await handle.close();
+    }
+    if (controller.signal.aborted) return { canceled: true };
+    if (!received || (total && received !== total)) throw new Error('Téléchargement incomplet.');
+    if (`sha256:${hash.digest('hex')}` !== info.assetDigest.toLowerCase()) throw new Error('L’empreinte du fichier ne correspond pas à la version publiée.');
+    try {
+      fs.renameSync(temporaryPath, choice.filePath);
+    } catch {
+      throw new Error('Impossible d’enregistrer le fichier final. Choisis un autre emplacement.');
+    }
+    temporaryPath = null;
+    lastDownloadedUpdate = { path: choice.filePath, digest: info.assetDigest, version: info.latestVersion, size: received };
+    return { canceled: false, filePath: choice.filePath };
+  } catch (error) {
+    if (controller.signal.aborted) return { canceled: true };
+    throw error;
+  } finally {
+    if (temporaryPath) { try { fs.unlinkSync(temporaryPath); } catch {} }
+    updateDownloadActive = false;
+    updateDownloadController = null;
+  }
+});
+
+ipcMain.handle('app:cancelUpdateDownload', () => { updateDownloadController?.abort(); });
+
+ipcMain.handle('app:showDownloadedUpdate', () => {
+  if (lastDownloadedUpdate && fs.existsSync(lastDownloadedUpdate.path)) shell.showItemInFolder(lastDownloadedUpdate.path);
+});
+
+ipcMain.handle('app:openOfficialReleases', () => shell.openExternal(RELEASES_PAGE));
+
+let installingLauncherUpdate = false;
+ipcMain.handle('app:installDownloadedUpdate', async () => {
+  if (process.platform !== 'win32' || IS_RUST_PREVIEW || !lastDownloadedUpdate) {
+    throw new Error('Aucun installateur GitHub vérifié n’est disponible.');
+  }
+  if (installingLauncherUpdate || updateDownloadActive) throw new Error('Une mise à jour est déjà en cours.');
+  if (runningGames.size || installingInstances.size || launchingInstances.size || repairs.size) {
+    throw new Error('Fermez Minecraft et attendez la fin des opérations en cours.');
+  }
+  installingLauncherUpdate = true;
+  let staged;
+  try {
+    staged = await stageVerifiedInstaller(getBaseDataDir(), lastDownloadedUpdate);
+    if (runningGames.size || installingInstances.size || launchingInstances.size || repairs.size) {
+      throw new Error('Fermez Minecraft et attendez la fin des opérations en cours.');
+    }
+    const error = await shell.openPath(staged.path);
+    if (error) throw new Error('Impossible d’ouvrir l’installateur GitHub.');
+    // Windows can return before the installer has finished opening this file.
+    // Keep the single currently staged installer until launcher startup cleanup.
+    lastDownloadedUpdate = null;
+  } catch (error) {
+    if (staged) await fs.promises.rm(staged.directory, { recursive: true, force: true });
+    throw error;
+  } finally { installingLauncherUpdate = false; }
+});
+
 ipcMain.handle('app:openExternal', async (_e, url) => {
-  await shell.openExternal(url);
+  const target = requestUrl(url);
+  if (!['https://modrinth.com', 'https://www.curseforge.com', 'https://curseforge.com'].includes(target.origin)) {
+    throw new Error('Lien de catalogue non pris en charge.');
+  }
+  await shell.openExternal(target.href);
 });
 
 ipcMain.handle('app:openPath', async (_e, targetPath) => {
@@ -1029,12 +1139,14 @@ ipcMain.handle('instance:create', async (_e, data) => {
     (data.name || 'instance')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '') +
+      .replace(/(^-|-$)/g, '').slice(0, 60) +
     '-' +
-    Date.now().toString().slice(-4);
+    crypto.randomUUID();
 
-  const instDir = path.join(getInstancesDir(), slug);
-  fs.mkdirSync(instDir, { recursive: true });
+  publicVersion(data.mcVersion || '1.21.1');
+  if (data.loaderVersion) publicVersion(data.loaderVersion);
+  const instDir = instanceDirectory(getInstancesDir(), slug, true);
+  fs.mkdirSync(instDir);
   ensureInstanceFolders(instDir);
 
   const cfg = loadConfig();
@@ -1065,17 +1177,28 @@ ipcMain.handle('instance:create', async (_e, data) => {
 });
 
 ipcMain.handle('instance:update', async (_e, instanceId, updates) => {
-  const instDir = path.join(getInstancesDir(), instanceId);
-  const metaPath = path.join(instDir, 'instance.json');
+  const instDir = instanceDirectory(getInstancesDir(), instanceId);
+  const metaPath = instanceMetadata(instDir);
   if (!fs.existsSync(metaPath)) throw new Error('Instance introuvable.');
   const current = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-  const updated = { ...current, ...updates, id: instanceId };
+  const editable = ['name', 'description', 'mcVersion', 'loader', 'loaderVersion', 'icon', 'accentColor', 'minRamMb',
+    'maxRamMb', 'jvmArgs', 'width', 'height', 'fullscreen', 'javaPath'];
+  const patch = Object.fromEntries(editable.filter((key) => Object.hasOwn(updates, key)).map((key) => [key, updates[key]]));
+  if (Object.keys(patch).length === 0) return getAllInstances();
+  if (isInstanceOperationBusy(instanceId)) throw new Error('Une opération Minecraft est déjà en cours.');
+  if (Object.hasOwn(patch, 'mcVersion')) publicVersion(patch.mcVersion);
+  if (Object.hasOwn(patch, 'loaderVersion') && patch.loaderVersion !== '') publicVersion(patch.loaderVersion);
+  if (Object.hasOwn(patch, 'loader') && !['vanilla', 'fabric', 'quilt', 'forge', 'neoforge'].includes(patch.loader)) {
+    throw new Error('Version Minecraft ou du modloader invalide.');
+  }
+  const updated = { ...current, ...patch, id: instanceId };
   writeJsonSync(metaPath, updated);
   return getAllInstances();
 });
 
 ipcMain.handle('instance:delete', async (_e, instanceId) => {
-  const instDir = path.join(getInstancesDir(), instanceId);
+  if (isInstanceOperationBusy(instanceId)) throw new Error('Une opération Minecraft est déjà en cours.');
+  const instDir = instanceDirectory(getInstancesDir(), instanceId, true);
   if (fs.existsSync(instDir)) {
     fs.rmSync(instDir, { recursive: true, force: true });
   }
@@ -1083,15 +1206,16 @@ ipcMain.handle('instance:delete', async (_e, instanceId) => {
 });
 
 ipcMain.handle('instance:duplicate', async (_e, instanceId) => {
-  const srcDir = path.join(getInstancesDir(), instanceId);
-  const metaPath = path.join(srcDir, 'instance.json');
+  if (isInstanceOperationBusy(instanceId)) throw new Error('Une opération Minecraft est déjà en cours.');
+  const srcDir = instanceDirectory(getInstancesDir(), instanceId);
+  const metaPath = instanceMetadata(srcDir);
   if (!fs.existsSync(metaPath)) throw new Error('Instance source introuvable.');
 
   const srcMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-  const newId = `${instanceId}-copy-${Date.now().toString().slice(-4)}`;
-  const destDir = path.join(getInstancesDir(), newId);
+  const newId = instanceId.slice(0, 80) + '-copy-' + crypto.randomUUID();
+  const destDir = instanceDirectory(getInstancesDir(), newId, true);
 
-  fs.cpSync(srcDir, destDir, { recursive: true });
+  fs.cpSync(srcDir, destDir, { recursive: true, force: false, errorOnExist: true });
   const newMeta = {
     ...srcMeta,
     id: newId,
@@ -1102,16 +1226,61 @@ ipcMain.handle('instance:duplicate', async (_e, instanceId) => {
   return getAllInstances();
 });
 
+ipcMain.handle('instance:backup', async (_e, instanceId) => {
+  const instance = getAllInstances().find((item) => item.id === instanceId);
+  if (!instance) throw new Error('Instance introuvable.');
+  if (isInstanceOperationBusy(instanceId)) {
+    throw new Error('Attendez la fin de l’opération en cours avant la sauvegarde.');
+  }
+  backingUpInstances.add(instanceId);
+  try {
+    const choice = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choisir le dossier de sauvegarde',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (choice.canceled || !choice.filePaths.length) return { canceled: true };
+    const destination = await backupInstanceDirectory(getInstancesDir(), instanceId, choice.filePaths[0]);
+    return { canceled: false, path: destination };
+  } finally {
+    backingUpInstances.delete(instanceId);
+  }
+});
+
+ipcMain.handle('instance:restoreBackup', async () => {
+  const choice = await dialog.showOpenDialog(mainWindow, { title: 'Choisir un dossier de sauvegarde LuminaMC', properties: ['openDirectory'] });
+  if (choice.canceled || !choice.filePaths.length) return { canceled: true };
+  const id = await restoreInstanceDirectory(getInstancesDir(), choice.filePaths[0]);
+  return { canceled: false, instanceId: id, instances: getAllInstances() };
+});
+
+const CONTENT_FOLDERS = new Set(['mods', 'shaderpacks', 'resourcepacks', 'datapacks', 'saves', 'screenshots']);
+function instanceContentDirectory(instanceId, folder) {
+  if (!CONTENT_FOLDERS.has(folder)) throw new Error('Dossier introuvable.');
+  const target = path.join(instanceDirectory(getInstancesDir(), instanceId), folder);
+  const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (stat && !stat.isDirectory()) throw new Error('Dossier introuvable.');
+  return target;
+}
+
+function containedContentFile(root, name) {
+  if (typeof name !== 'string' || name !== path.basename(name) || /[:\\/]/.test(name) ||
+      !name || name === '.' || name === '..') throw new Error('Fichier introuvable.');
+  const target = path.join(root, name);
+  const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error('Fichier introuvable.');
+  return target;
+}
+
 ipcMain.handle('instance:openFolder', async (_e, instanceId, subFolder) => {
-  const base = path.join(getInstancesDir(), instanceId);
-  const target = subFolder ? path.join(base, subFolder) : base;
+  const base = instanceDirectory(getInstancesDir(), instanceId);
+  const target = subFolder ? instanceContentDirectory(instanceId, subFolder) : base;
   if (!fs.existsSync(target)) fs.mkdirSync(target, { recursive: true });
   await shell.openPath(target);
 });
 
 ipcMain.handle('instance:getContent', async (_e, instanceId) => {
-  const instDir = path.join(getInstancesDir(), instanceId);
-  const metaPath = path.join(instDir, 'instance.json');
+  const instDir = instanceDirectory(getInstancesDir(), instanceId);
+  const metaPath = instanceMetadata(instDir);
   if (!fs.existsSync(metaPath)) throw new Error('Instance introuvable.');
   ensureInstanceFolders(instDir);
 
@@ -1203,27 +1372,38 @@ ipcMain.handle('instance:getScreenshots', async (_e, instanceId) => {
   });
 });
 
-ipcMain.handle('instance:toggleContent', async (_e, instanceId, folderType, fileName) => {
-  const dirPath = path.join(getInstancesDir(), instanceId, folderType);
-  const oldPath = path.join(dirPath, fileName);
+async function withInstanceContentChange(instanceId, run) {
+  if (isInstanceOperationBusy(instanceId)) throw new Error('Une opération Minecraft est déjà en cours.');
+  changingInstanceContent.add(instanceId);
+  try { return await run(); }
+  finally { changingInstanceContent.delete(instanceId); }
+}
+
+ipcMain.handle('instance:toggleContent', async (_e, instanceId, folderType, fileName) =>
+  withInstanceContentChange(instanceId, async () => {
+  const dirPath = instanceContentDirectory(instanceId, folderType);
+  const oldPath = containedContentFile(dirPath, fileName);
   if (!fs.existsSync(oldPath)) throw new Error('Fichier introuvable.');
 
   const isDisabled = fileName.endsWith('.disabled');
   const newFileName = isDisabled ? fileName.replace(/\.disabled$/, '') : `${fileName}.disabled`;
-  const newPath = path.join(dirPath, newFileName);
+  const newPath = containedContentFile(dirPath, newFileName);
+  if (fs.existsSync(newPath)) throw new Error('Un fichier du même nom existe déjà.');
   fs.renameSync(oldPath, newPath);
   return true;
-});
+  }));
 
-ipcMain.handle('instance:deleteContent', async (_e, instanceId, folderType, fileName) => {
-  const targetPath = path.join(getInstancesDir(), instanceId, folderType, fileName);
+ipcMain.handle('instance:deleteContent', async (_e, instanceId, folderType, fileName) =>
+  withInstanceContentChange(instanceId, async () => {
+  const targetPath = containedContentFile(instanceContentDirectory(instanceId, folderType), fileName);
   if (fs.existsSync(targetPath)) {
     fs.unlinkSync(targetPath);
   }
   return true;
-});
+  }));
 
-ipcMain.handle('instance:importLocalContent', async (_e, instanceId, folderType) => {
+ipcMain.handle('instance:importLocalContent', async (_e, instanceId, folderType) =>
+  withInstanceContentChange(instanceId, async () => {
   const isMod = folderType === 'mods';
   const res = await dialog.showOpenDialog(mainWindow, {
     title: `Importer dans ${folderType}`,
@@ -1237,15 +1417,16 @@ ipcMain.handle('instance:importLocalContent', async (_e, instanceId, folderType)
   });
   if (res.canceled || !res.filePaths.length) return false;
 
-  const targetDir = path.join(getInstancesDir(), instanceId, folderType);
-  if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+  const targetDir = instanceContentDirectory(instanceId, folderType);
+  if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir);
 
   for (const src of res.filePaths) {
     const dest = path.join(targetDir, path.basename(src));
-    fs.copyFileSync(src, dest);
+    if (fs.existsSync(dest)) throw new Error('Un fichier du même nom existe déjà.');
+    fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL);
   }
   return true;
-});
+  }));
 
 // ============================================================================
 // MODRINTH & CURSEFORGE SEARCH & 1-CLICK INSTALLER
@@ -1395,13 +1576,18 @@ async function searchModrinth({ projectType, query, mcVersion, loader, sort, off
   };
 }
 
+const { selectModrinthVersion, selectCurseForgeFile, downloadModpackFiles } = require('./catalog-install.cjs');
+
 // Install an item (Mod, Shader, ResourcePack, DataPack, or full Modpack!) into an instance
 ipcMain.handle('catalog:install', async (_e, params) => {
   const { item, instanceId } = params;
   const projectType = item.projectType || 'mod';
+  if (!['mod', 'shader', 'resourcepack', 'datapack', 'modpack'].includes(projectType) ||
+      !['curseforge', 'modrinth'].includes(item.provider)) throw new Error('Type de contenu non pris en charge.');
 
   // Special case: Modpack creates a new Instance and downloads all files in modrinth.index.json!
   if (projectType === 'modpack') {
+    if (item.provider !== 'modrinth') throw new Error('Les modpacks CurseForge ne sont pas pris en charge.');
     return await installCatalogModpack(item);
   }
 
@@ -1409,11 +1595,15 @@ ipcMain.handle('catalog:install', async (_e, params) => {
     throw new Error('Veuillez sélectionner une instance cible pour installer ce contenu.');
   }
 
-  const instDir = path.join(getInstancesDir(), instanceId);
-  const metaPath = path.join(instDir, 'instance.json');
+  return withInstanceContentChange(instanceId, async () => {
+  const instDir = instanceDirectory(getInstancesDir(), instanceId);
+  const metaPath = instanceMetadata(instDir);
   if (!fs.existsSync(metaPath)) throw new Error('Instance introuvable.');
   const instance = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
 
+  if (projectType === 'mod' && !Object.hasOwn(CF_MODLOADER_TYPE, instance.loader)) {
+    throw new Error('Choisissez une instance équipée d’un modloader.');
+  }
   const folderMap = {
     mod: 'mods',
     shader: 'shaderpacks',
@@ -1427,26 +1617,27 @@ ipcMain.handle('catalog:install', async (_e, params) => {
   let downloadUrl = null;
   let fileName = null;
   let versionNumber = '';
+  let sha1, sha512, size;
 
   if (item.provider === 'curseforge') {
     const cfg = loadConfig();
     const apiKey = (cfg.settings.curseforgeApiKey || '').trim() || DEFAULT_CF_API_KEY;
     const filesUrl = new URL(`https://api.curseforge.com/v1/mods/${encodeURIComponent(item.id)}/files`);
     filesUrl.searchParams.set('gameVersion', publicVersion(instance.mcVersion));
+    if (projectType === 'mod') {
+      filesUrl.searchParams.set('modLoaderType', String(CF_MODLOADER_TYPE[instance.loader]));
+    }
     const filesRes = await fetchJson(filesUrl, {
       requiredOrigin: 'https://api.curseforge.com',
       headers: { 'x-api-key': apiKey },
     });
-    let chosen = (filesRes.data || [])[0];
-    if (!chosen && item.latestFiles?.length) {
-      chosen = item.latestFiles[0];
-    }
-    if (!chosen) throw new Error(' aucun fichier compatible trouvé sur CurseForge pour cette version.');
+    const chosen = selectCurseForgeFile(filesRes.data, instance.mcVersion);
+    if (!chosen) throw new Error('Aucun fichier compatible et téléchargeable trouvé sur CurseForge.');
     fileName = chosen.fileName;
     versionNumber = chosen.displayName || chosen.fileName;
-    downloadUrl =
-      chosen.downloadUrl ||
-      `https://edge.forgecdn.net/files/${String(chosen.id).slice(0, 4)}/${Number(String(chosen.id).slice(4))}/${encodeURIComponent(chosen.fileName)}`;
+    downloadUrl = chosen.downloadUrl;
+    sha1 = chosen.hashes?.find(hash => hash.algo === 1)?.value;
+    size = chosen.fileLength;
   } else {
     // Modrinth version resolution
     const vUrl = new URL(`https://api.modrinth.com/v2/project/${encodeURIComponent(item.id)}/version`);
@@ -1457,25 +1648,28 @@ ipcMain.handle('catalog:install', async (_e, params) => {
       vUrl.searchParams.set('loaders', JSON.stringify([instance.loader]));
     }
 
-    let versions = await fetchJson(vUrl.toString());
-    if (!versions || !versions.length) {
-      // Fallback without strict loader/version filter if shader/resourcepack or multi-version compatible
-      versions = await fetchJson(`https://api.modrinth.com/v2/project/${encodeURIComponent(item.id)}/version`);
+    const compatible = await fetchJson(vUrl, { requiredOrigin: 'https://api.modrinth.com' });
+    let chosenVer = selectModrinthVersion(compatible, instance, projectType);
+    if (!chosenVer && (projectType === 'shader' || projectType === 'resourcepack')) {
+      vUrl.searchParams.delete('game_versions');
+      chosenVer = selectModrinthVersion(
+        await fetchJson(vUrl, { requiredOrigin: 'https://api.modrinth.com' }), instance, projectType);
     }
-    if (!versions || !versions.length) {
-      throw new Error(`Aucune version téléchargeable trouvée pour ${item.title}.`);
-    }
+    if (!chosenVer) throw new Error('Aucune version compatible trouvée sur Modrinth.');
 
-    const chosenVer = versions[0];
     const primaryFile = (chosenVer.files || []).find((f) => f.primary) || chosenVer.files?.[0];
     if (!primaryFile) throw new Error('Fichier introuvable dans la version Modrinth.');
     downloadUrl = primaryFile.url;
     fileName = primaryFile.filename;
+    sha1 = primaryFile.hashes?.sha1;
+    sha512 = primaryFile.hashes?.sha512;
+    size = primaryFile.size;
     versionNumber = chosenVer.version_number || chosenVer.name || '';
   }
 
   const destFilePath = resolveContainedPath(destDir, fileName);
 
+  if (fs.existsSync(destFilePath)) throw new Error('Un fichier du même nom existe déjà.');
   sendToRenderer('catalog:progress', {
     projectId: item.id,
     title: item.title,
@@ -1483,14 +1677,19 @@ ipcMain.handle('catalog:install', async (_e, params) => {
     percent: 0,
   });
 
-  await downloadFile(downloadUrl, destFilePath, (prog) => {
+  const expectedOrigin = requestUrl(downloadUrl).origin;
+  const allowedOrigins = item.provider === 'modrinth'
+    ? ['https://cdn.modrinth.com']
+    : ['https://edge.forgecdn.net', 'https://mediafilez.forgecdn.net', 'https://media.forgecdn.net'];
+  if (!allowedOrigins.includes(expectedOrigin)) throw new Error('Lien de catalogue non pris en charge.');
+  await installDownload(downloadUrl, destFilePath, { sha1, sha512, size, createOnly: true, fetchImpl: officialFetch(expectedOrigin), onProgress: (prog) => {
     sendToRenderer('catalog:progress', {
       projectId: item.id,
       title: item.title,
       status: 'downloading',
       percent: prog.percent,
     });
-  });
+  } });
 
   // If it's a datapack and the instance has worlds in saves/, also copy to worlds' datapacks folders
   if (projectType === 'datapack') {
@@ -1502,7 +1701,7 @@ ipcMain.handle('catalog:install', async (_e, params) => {
           fs.mkdirSync(wDp, { recursive: true });
           const worldDatapackPath = resolveContainedPath(wDp, path.relative(destDir, destFilePath));
           fs.mkdirSync(path.dirname(worldDatapackPath), { recursive: true });
-          fs.copyFileSync(destFilePath, worldDatapackPath);
+          if (!fs.existsSync(worldDatapackPath)) fs.copyFileSync(destFilePath, worldDatapackPath, fs.constants.COPYFILE_EXCL);
         }
       }
     }
@@ -1534,6 +1733,7 @@ ipcMain.handle('catalog:install', async (_e, params) => {
     targetFolder,
     instances: getAllInstances(),
   };
+  });
 });
 
 async function installCatalogModpack(item) {
@@ -1545,28 +1745,35 @@ async function installCatalogModpack(item) {
     message: 'Récupération du Modpack...',
   });
 
-  const versions = await fetchJson(`https://api.modrinth.com/v2/project/${encodeURIComponent(item.id)}/version`);
-  if (!versions || !versions.length) throw new Error('Aucune version trouvée pour ce modpack.');
+  const versions = await fetchJson(
+    `https://api.modrinth.com/v2/project/${encodeURIComponent(item.id)}/version`,
+    { requiredOrigin: 'https://api.modrinth.com' });
+  if (!Array.isArray(versions) || !versions.length) throw new Error('Aucune version trouvée pour ce modpack.');
 
-  const latest = versions[0];
-  const primaryFile = (latest.files || []).find((f) => f.primary) || latest.files?.[0];
-  if (!primaryFile) throw new Error('Archive .mrpack introuvable.');
+  const packFiles = (versions[0].files || []).filter(file => /\.mrpack$/i.test(file.filename || ''));
+  const primaryFile = packFiles.find(file => file.primary) || packFiles[0];
+  if (!primaryFile || !/^[a-f0-9]{40}$/i.test(primaryFile.hashes?.sha1 || '') ||
+      !Number.isSafeInteger(primaryFile.size) || primaryFile.size <= 0) {
+    throw new Error('Archive .mrpack introuvable ou non vérifiable.');
+  }
 
-  const tempPackPath = path.join(getBaseDataDir(), `temp-${Date.now()}.mrpack`);
-  await downloadFile(primaryFile.url, tempPackPath, (prog) => {
-    sendToRenderer('catalog:progress', {
-      projectId: item.id,
-      title: item.title,
-      status: 'downloading',
-      percent: Math.min(30, Math.round(prog.percent * 0.3)),
-      message: 'Téléchargement de l’archive .mrpack...',
-    });
-  });
-
-  const result = await extractAndCreateModpackInstance(tempPackPath, item);
+  const staging = await fs.promises.mkdtemp(path.join(getBaseDataDir(), '.luminamc-catalog-'));
+  let result;
   try {
-    fs.unlinkSync(tempPackPath);
-  } catch {}
+    const tempPackPath = path.join(staging, 'pack.mrpack');
+    await installDownload(primaryFile.url, tempPackPath, {
+      sha1: primaryFile.hashes.sha1,
+      size: primaryFile.size,
+      onProgress: (prog) => sendToRenderer('catalog:progress', {
+        projectId: item.id,
+        title: item.title,
+        status: 'downloading',
+        percent: Math.min(30, Math.round(prog.percent * 0.3)),
+        message: "Téléchargement de l’archive .mrpack…",
+      }),
+    });
+    result = await extractAndCreateModpackInstance(tempPackPath, item);
+  } finally { await fs.promises.rm(staging, { recursive: true, force: true }); }
 
   sendToRenderer('catalog:progress', {
     projectId: item.id,
@@ -1589,7 +1796,7 @@ async function extractAndCreateModpackInstance(archivePath, catalogItem = null) 
 
   const indexData = JSON.parse(indexEntry.getData().toString('utf8'));
   const deps = indexData.dependencies || {};
-  const mcVersion = deps.minecraft || '1.21.1';
+  const mcVersion = publicVersion(deps.minecraft);
   let loader = 'vanilla';
   let loaderVersion = '';
 
@@ -1608,99 +1815,70 @@ async function extractAndCreateModpackInstance(archivePath, catalogItem = null) 
   }
 
   const packName = catalogItem?.title || indexData.name || 'Modpack Importé';
-  const slug =
-    packName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '') +
-    '-' +
-    Date.now().toString().slice(-4);
+  if (loaderVersion) publicVersion(loaderVersion);
+  const slug = 'modpack-' + crypto.randomUUID();
+  const destination = path.join(getInstancesDir(), slug);
+  // Keep the staging area outside the instance list on the same volume.
+  const instDir = await fs.promises.mkdtemp(path.join(getBaseDataDir(), '.luminamc-modpack-'));
+  try {
+    ensureInstanceFolders(instDir);
 
-  const instDir = path.join(getInstancesDir(), slug);
-  fs.mkdirSync(instDir, { recursive: true });
-  ensureInstanceFolders(instDir);
-
-  // Extract overrides/ or client-overrides/
-  for (const entry of zip.getEntries()) {
-    const entryName = entry.entryName;
-    let relPath = null;
-    if (entryName.startsWith('overrides/')) {
-      relPath = entryName.slice('overrides/'.length);
-    } else if (entryName.startsWith('client-overrides/')) {
-      relPath = entryName.slice('client-overrides/'.length);
-    }
-    if (relPath) {
-      const targetPath = resolveContainedPath(instDir, relPath);
-      if (entry.isDirectory) {
-        fs.mkdirSync(targetPath, { recursive: true });
-      } else {
-        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-        fs.writeFileSync(targetPath, entry.getData());
+    // Extract overrides/ or client-overrides/
+    for (const entry of zip.getEntries()) {
+      const entryName = entry.entryName;
+      let relPath = null;
+      if (entryName.startsWith('overrides/')) {
+        relPath = entryName.slice('overrides/'.length);
+      } else if (entryName.startsWith('client-overrides/')) {
+        relPath = entryName.slice('client-overrides/'.length);
+      }
+      if (relPath) {
+        const targetPath = resolveContainedPath(instDir, relPath);
+        if (entry.isDirectory) {
+          fs.mkdirSync(targetPath, { recursive: true });
+        } else {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, entry.getData());
+        }
       }
     }
-  }
 
-  // Download modpack files (up to first 45 mods concurrently in batches so installation is fast & reliable)
-  const files = (indexData.files || []).filter((f) => !f.env || f.env.client !== 'unsupported');
-  const total = files.length;
-  let completed = 0;
+    await downloadModpackFiles(indexData.files, instDir, {
+      onProgress: catalogItem ? (completed, total) => sendToRenderer('catalog:progress', {
+        projectId: catalogItem.id,
+        title: packName,
+        status: 'downloading',
+        percent: 30 + Math.round((completed / Math.max(1, total)) * 68),
+        message: `Installation des fichiers (${completed}/${total})...`,
+      }) : undefined,
+    });
 
-  const batchSize = 6;
-  for (let i = 0; i < files.length; i += batchSize) {
-    const batch = files.slice(i, i + batchSize);
-    await Promise.all(
-      batch.map(async (f) => {
-        const url = f.downloads?.[0];
-        if (!url) return;
-        const target = resolveContainedPath(instDir, f.path);
-        try {
-          await downloadFile(url, target);
-        } catch (err) {
-          console.warn('Modpack file skip:', f.path, err.message);
-        } finally {
-          completed++;
-          if (catalogItem) {
-            const pct = 30 + Math.round((completed / Math.max(1, total)) * 68);
-            sendToRenderer('catalog:progress', {
-              projectId: catalogItem.id,
-              title: packName,
-              status: 'downloading',
-              percent: pct,
-              message: `Installation des fichiers (${completed}/${total})...`,
-            });
-          }
-        }
-      })
-    );
-  }
+    const instance = {
+      id: slug,
+      name: packName,
+      mcVersion,
+      loader,
+      loaderVersion,
+      icon: 'layers',
+      accentColor: '#a855f7',
+      description: catalogItem?.description || indexData.summary || `Modpack ${packName} (${mcVersion})`,
+      minRamMb: 4096,
+      maxRamMb: 6144,
+      jvmArgs: '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200',
+      width: 1280,
+      height: 720,
+      fullscreen: false,
+      javaPath: '',
+      playtimeMinutes: 0,
+      lastPlayed: null,
+      createdAt: new Date().toISOString(),
+      installedMeta: {},
+    };
 
-  const instance = {
-    id: slug,
-    name: packName,
-    mcVersion,
-    loader,
-    loaderVersion,
-    icon: 'layers',
-    accentColor: '#a855f7',
-    description: catalogItem?.description || indexData.summary || `Modpack ${packName} (${mcVersion})`,
-    minRamMb: 4096,
-    maxRamMb: 6144,
-    jvmArgs: '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200',
-    width: 1280,
-    height: 720,
-    fullscreen: false,
-    javaPath: '',
-    playtimeMinutes: 0,
-    lastPlayed: null,
-    createdAt: new Date().toISOString(),
-    installedMeta: {},
-  };
-
-  fs.writeFileSync(path.join(instDir, 'instance.json'), JSON.stringify(instance, null, 2), 'utf8');
-  return {
-    instanceId: slug,
-    instances: getAllInstances(),
-  };
+    writeJsonSync(path.join(instDir, 'instance.json'), instance);
+    await fs.promises.rename(instDir, destination);
+    return { instanceId: slug, instances: getAllInstances() };
+  } finally { await fs.promises.rm(instDir, { recursive: true, force: true }); }
 }
 
 ipcMain.handle('instance:importModpackFile', async () => {
@@ -1770,7 +1948,7 @@ async function detectAllJavaRuntimes() {
       try {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
           const full = path.join(dir, entry.name);
-          if (entry.isDirectory()) walkJava(full, depth + 1);
+          if (entry.isDirectory() && !entry.name.startsWith('.')) walkJava(full, depth + 1);
           else if (
             entry.name.toLowerCase() === javaBin &&
             path.basename(path.dirname(full)).toLowerCase() === 'bin'
@@ -1871,29 +2049,59 @@ async function detectAllJavaRuntimes() {
   return results;
 }
 
-async function installAdoptiumJavaRuntime(major, onProgress) {
+const pendingJavaRuntimes = new Map();
+
+async function installAdoptiumJavaRuntime(major, onProgress, signal) {
+  if (!Number.isInteger(major) || major < 8 || major > 40) throw new Error('Version de Java invalide.');
+  if (pendingJavaRuntimes.has(major)) return pendingJavaRuntimes.get(major);
+  const preparation = prepareAdoptiumJavaRuntime(major, onProgress, signal);
+  pendingJavaRuntimes.set(major, preparation);
+  try { return await preparation; }
+  finally { pendingJavaRuntimes.delete(major); }
+}
+
+async function prepareAdoptiumJavaRuntime(major, onProgress, signal) {
+  signal?.throwIfAborted();
+  const runtimesRoot = getRuntimesDir();
+  const working = (await detectAllJavaRuntimes()).find((runtime) =>
+    runtime.major === major && path.isAbsolute(runtime.path)
+    && path.relative(runtimesRoot, runtime.path).startsWith('jre-' + major));
+  if (working) return working.path;
+
   const { osName, arch, ext } = getAdoptiumTarget();
-  const apiUrl = `https://api.adoptium.net/v3/binary/latest/${major}/ga/${osName}/${arch}/jre/hotspot/normal/eclipse?project=jdk`;
-  const archivePath = path.join(getRuntimesDir(), `temurin-jre-${major}.${ext}`);
-  const extractDir = path.join(getRuntimesDir(), `jre-${major}`);
-
-  await downloadFile(apiUrl, archivePath, onProgress);
-
-  if (fs.existsSync(extractDir)) {
-    fs.rmSync(extractDir, { recursive: true, force: true });
+  const origin = 'https://api.adoptium.net';
+  const query = new URLSearchParams({ architecture: arch, os: osName, image_type: 'jre', vendor: 'eclipse' });
+  const releases = await fetchJson(origin + '/v3/assets/latest/' + major + '/hotspot?' + query, { requiredOrigin: origin });
+  signal?.throwIfAborted();
+  const artifact = Array.isArray(releases)
+    ? releases.find((item) => item?.binary?.os === osName && item.binary.architecture === arch && item.binary.image_type === 'jre')?.binary.package
+    : null;
+  if (!artifact || !/^[a-f0-9]{64}$/i.test(artifact.checksum) ||
+      !Number.isSafeInteger(artifact.size) || artifact.size < 1 || artifact.size > 200 * 1024 * 1024) {
+    throw new Error('Aucun téléchargement Java vérifié n’est disponible.');
   }
-  fs.mkdirSync(extractDir, { recursive: true });
+  const link = requestUrl(artifact.link, 'https://github.com');
+  if (!/^\/adoptium\/temurin[0-9]+-binaries\/releases\/download\//i.test(link.pathname)) {
+    throw new Error('Aucun téléchargement Java vérifié n’est disponible.');
+  }
 
-  if (ext === 'zip') {
-    openZip(archivePath).extractAllTo(extractDir, true);
-  } else {
-    await new Promise((resolve, reject) => {
-      execFile('tar', ['-xzf', archivePath, '-C', extractDir], { timeout: 120000 }, (err) => {
-        if (err) reject(new Error(`Erreur extraction tar.gz Java ${major}: ${err.message}`));
-        else resolve();
+  fs.mkdirSync(runtimesRoot, { recursive: true });
+  const staging = await fs.promises.mkdtemp(path.join(runtimesRoot, '.lumina-jre-'));
+  const archivePath = path.join(staging, 'runtime.' + ext);
+  const extractDir = path.join(staging, 'runtime');
+  const finalDir = path.join(runtimesRoot, 'jre-' + major + '-' + crypto.randomUUID());
+  try {
+    await installDownload(link.href, archivePath, { signal, sha256: artifact.checksum, size: artifact.size, onProgress });
+    signal?.throwIfAborted();
+    fs.mkdirSync(extractDir);
+    if (ext === 'zip') {
+      openZip(archivePath).extractAllTo(extractDir, true);
+    } else {
+      await new Promise((resolve, reject) => {
+        execFile('tar', ['-xzf', archivePath, '-C', extractDir], { timeout: 120000, signal }, (error) => {
+          if (error) reject(error); else resolve();
+        });
       });
-    });
-    // Ensure executable permissions on Linux/macOS Java binaries
     const ensureExecutable = (dir, depth = 0) => {
       if (depth > 4) return;
       try {
@@ -1909,11 +2117,17 @@ async function installAdoptiumJavaRuntime(major, onProgress) {
       } catch {}
     };
     ensureExecutable(extractDir);
-  }
-
-  try {
-    fs.unlinkSync(archivePath);
-  } catch {}
+    }
+    const javaFiles = await fs.promises.readdir(extractDir, { recursive: true });
+    const relativeBinary = javaFiles.find((entry) =>
+      path.basename(entry) === getJavaBinaryName() && path.basename(path.dirname(entry)) === 'bin');
+    if (!relativeBinary || (await checkJavaExecutable(resolveContainedPath(extractDir, relativeBinary)))?.major !== major) {
+      throw new Error('Le runtime Java téléchargé ne convient pas à cette instance.');
+    }
+    signal?.throwIfAborted();
+    await fs.promises.rename(extractDir, finalDir);
+    return resolveContainedPath(finalDir, relativeBinary);
+  } finally { await fs.promises.rm(staging, { recursive: true, force: true }); }
 }
 
 ipcMain.handle('java:detect', async () => {
@@ -1961,7 +2175,82 @@ ipcMain.handle('java:install', async (_e, majorVersion = 21) => {
 // ============================================================================
 
 const installingInstances = new Set();
-const keepAliveHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 24 });
+const installationControllers = new Map();
+const launchingInstances = new Map();
+const repairs = new Map();
+const repairStates = new Map();
+
+function isInstanceOperationBusy(instanceId) {
+  return backingUpInstances.has(instanceId) || changingInstanceContent.has(instanceId) || runningGames.has(instanceId) ||
+    launchingInstances.has(instanceId) || installingInstances.has(instanceId) || repairs.has(instanceId);
+}
+
+function setRepairState(instanceId, state) {
+  repairStates.set(instanceId, state);
+  sendToRenderer('game:repairProgress', { instanceId, ...state });
+}
+
+const inactiveRepair = () => ({ active: false, progress: null, result: null });
+const failedRepair = (code) => ({
+  status: 'failed', verified: 0, repaired: 0, unverified: 0, failed: 1,
+  issues: [{ kind: 'failed', code, target: '' }],
+});
+
+ipcMain.handle('game:getRepairState', (_event, instanceId) => repairStates.get(instanceId) || inactiveRepair());
+ipcMain.handle('game:cancelRepair', (_event, instanceId) => {
+  const controller = repairs.get(instanceId);
+  if (!controller) return false;
+  controller.abort();
+  return true;
+});
+ipcMain.handle('game:repair', async (_event, instanceId) => {
+  if (typeof instanceId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,159}$/i.test(instanceId)) return failedRepair('instanceMissing');
+  // Vanilla files are shared: another game's launch or install must not overlap a repair.
+  if (isInstanceOperationBusy(instanceId) || repairs.size || installingInstances.size || launchingInstances.size || runningGames.size) {
+    return failedRepair('busy');
+  }
+  let instance;
+  try {
+    const dir = instanceDirectory(getInstancesDir(), instanceId);
+    const meta = instanceMetadata(dir);
+    instance = JSON.parse(fs.readFileSync(meta, 'utf8'));
+    if (!instance || instance.id !== instanceId) return failedRepair('instanceMissing');
+  } catch { return failedRepair('instanceMissing'); }
+
+  const controller = new AbortController();
+  repairs.set(instanceId, controller);
+  let result;
+  let progress = null;
+  try {
+    setRepairState(instanceId, { active: true, progress, result: null });
+    result = await verifyAndRepair({
+      root: getSharedMcDir(), instance, signal: controller.signal, resolveLibraryArtifacts,
+      onProgress: (next) => {
+        progress = next;
+        setRepairState(instanceId, { active: true, progress, result: null });
+      },
+    });
+  } catch { result = failedRepair('filesystem'); }
+  finally {
+    repairs.delete(instanceId);
+    setRepairState(instanceId, { active: false, progress, result });
+  }
+  return result;
+});
+function checkInstallationCanceled(instanceId) {
+  if (installationControllers.get(instanceId)?.signal.aborted) {
+    const error = new Error('Installation annulée. Les fichiers déjà téléchargés sont conservés pour une reprise.');
+    error.code = 'INSTALL_CANCELED';
+    throw error;
+  }
+}
+ipcMain.handle('game:cancelInstall', (_event, instanceId) => {
+  const controller = installationControllers.get(instanceId);
+  if (!controller) return false;
+  controller.abort();
+  sendToRenderer('game:state', { instanceId, status: 'installing', message: 'Annulation demandée ; attente de la fin de l’étape en cours…' });
+  return true;
+});
 
 function getRequiredJavaMajor(mcVersion, versionJson = null) {
   if (versionJson && versionJson.javaVersion && Number(versionJson.javaVersion.majorVersion) > 0) {
@@ -2099,6 +2388,8 @@ function resolveLibraryArtifacts(lib, defaultRepo = 'https://libraries.minecraft
       groupKey: coordInfo ? coordInfo.groupKey : relPath,
       relPath,
       url,
+      sha1: lib.downloads.artifact.sha1,
+      size: lib.downloads.artifact.size,
       isNative: isNativeArtifactForCurrentOs(relPath, lib.name || ''),
     });
   } else if (!lib.downloads && coordInfo) {
@@ -2144,6 +2435,8 @@ function resolveLibraryArtifacts(lib, defaultRepo = 'https://libraries.minecraft
         groupKey: `${lib.name || 'native'}:classifier-${mcOs}`,
         relPath: nativeEntry.path,
         url: nativeEntry.url,
+        sha1: nativeEntry.sha1,
+        size: nativeEntry.size,
         isNative: true,
       });
     }
@@ -2247,73 +2540,7 @@ function reconstructLegacyVirtualAssets(assetIndexId, assetIndexData, assetsDir,
   return virtualRoot;
 }
 
-async function downloadWithAgent(url, destPath) {
-  return new Promise((resolve, reject) => {
-    const dir = path.dirname(destPath);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-
-    const requestUrl = (currentUrl, redirects = 0) => {
-      if (redirects > 5) return reject(new Error(`Too many redirects for ${url}`));
-      const parsed = new URL(currentUrl);
-      const lib = parsed.protocol === 'https:' ? https : http;
-      const req = lib.get(
-        parsed,
-        {
-          agent: parsed.protocol === 'https:' ? keepAliveHttpsAgent : undefined,
-          headers: { 'User-Agent': 'LuminaMC-Launcher/1.0.0' },
-          timeout: 30000,
-        },
-        (res) => {
-          if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-            res.resume();
-            const nextUrl = new URL(res.headers.location, currentUrl).toString();
-            return requestUrl(nextUrl, redirects + 1);
-          }
-          if (res.statusCode < 200 || res.statusCode >= 300) {
-            res.resume();
-            return reject(new Error(`HTTP ${res.statusCode} for ${currentUrl}`));
-          }
-          const tempPath = `${destPath}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 7)}`;
-          const fileStream = fs.createWriteStream(tempPath);
-          res.pipe(fileStream);
-          fileStream.on('finish', () => {
-            fileStream.close(() => {
-              try {
-                fs.renameSync(tempPath, destPath);
-                resolve(destPath);
-              } catch (err) {
-                reject(err);
-              }
-            });
-          });
-          fileStream.on('error', (err) => {
-            fs.unlink(tempPath, () => {});
-            reject(err);
-          });
-        }
-      );
-      req.on('timeout', () => {
-        req.destroy(new Error(`Timeout downloading ${currentUrl}`));
-      });
-      req.on('error', reject);
-    };
-
-    requestUrl(url);
-  });
-}
-
-async function runParallelPool(items, concurrency, workerFn) {
-  let index = 0;
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (index < items.length) {
-      const currentIdx = index++;
-      await workerFn(items[currentIdx], currentIdx);
-    }
-  });
-  await Promise.all(workers);
-}
-
-async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versionJson = null) {
+async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versionJson = null, signal) {
   const requiredMajor = getRequiredJavaMajor(instance.mcVersion, versionJson);
 
   // Only use custom javaPath if explicitly set on the instance itself
@@ -2322,6 +2549,7 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
   }
 
   const detected = await detectAllJavaRuntimes();
+  signal?.throwIfAborted();
   // Require exact major version match because:
   // - MC 1.0 - 1.16.5 (Java 8) uses LaunchWrapper which crashes on Java 9+ (ClassCastException URLClassLoader)
   // - MC 26.3+ (Java 25) uses class file version 69.0 which crashes on Java 21/17
@@ -2344,12 +2572,12 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
   });
   sendToRenderer('game:state', {
     instanceId,
-    status: 'downloading-java',
+    status: launchingInstances.has(instanceId) ? 'preparing' : 'downloading-java',
     message: `Téléchargement de Java ${requiredMajor} (Adoptium)...`,
   });
 
   const major = requiredMajor;
-  await installAdoptiumJavaRuntime(major, (prog) => {
+  return await installAdoptiumJavaRuntime(major, (prog) => {
     sendToRenderer('game:progress', {
       instanceId,
       type: `Java ${major} (Adoptium)`,
@@ -2357,174 +2585,179 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
       total: prog.totalBytes,
       percent: prog.percent,
     });
-  });
-
-  const refreshed = await detectAllJavaRuntimes();
-  const found =
-    refreshed.find((j) => j.major === major) ||
-    refreshed.find((j) => j.major >= major) ||
-    refreshed[0];
-  if (!found) throw new Error(`Impossible de localiser Java ${major} après extraction.`);
-  return found.path;
+  }, signal);
 }
 
-async function prepareModloaderProfile(instance, catalogVersion, sharedMcRoot, javaPath, instanceId) {
+async function prepareModloaderProfile(instance, catalogVersion, sharedMcRoot, javaPath, instanceId, signal) {
   if (!instance.loader || instance.loader === 'vanilla') return null;
 
-  try {
-    // Use the canonical Minecraft version from Mojang's fetched manifest.
-    const mcVersion = publicVersion(catalogVersion);
-    if (instance.loader === 'fabric' || instance.loader === 'quilt') {
-      const isFabric = instance.loader === 'fabric';
-      const origin = isFabric ? 'https://meta.fabricmc.net' : 'https://meta.quiltmc.org';
-      const api = isFabric ? 'v2' : 'v3';
-      const endpoint = `${origin}/${api}/versions/loader/${encodeURIComponent(mcVersion)}`;
-      const allowedLoaders = await fetchJson(endpoint, { requiredOrigin: origin });
-      const requested = instance.loaderVersion;
-      const selected = Array.isArray(allowedLoaders) &&
-        (!requested || requested === 'latest'
-          ? allowedLoaders[0]
-          : allowedLoaders.find((entry) => entry?.loader?.version === requested));
-      if (!selected?.loader?.version) {
-        throw new Error(`Aucun loader ${instance.loader} disponible pour Minecraft ${mcVersion}.`);
+  const mcVersion = publicVersion(catalogVersion);
+  if (instance.loaderVersion) publicVersion(instance.loaderVersion);
+  const loaderJson = async (value, origin) => {
+    const response = await officialFetch(origin)(value, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error('Impossible de charger le modloader.');
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > 8 * 1024 * 1024) throw new Error('Les informations du modloader sont trop volumineuses.');
+      chunks.push(chunk);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  };
+  // Fabric & Quilt
+  if (instance.loader === 'fabric' || instance.loader === 'quilt') {
+    let loaderVer = instance.loaderVersion;
+    {
+      const origin = instance.loader === 'fabric' ? 'https://meta.fabricmc.net' : 'https://meta.quiltmc.org';
+      const endpoint =
+        instance.loader === 'fabric'
+          ? `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}`
+          : `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(mcVersion)}`;
+      const list = await loaderJson(endpoint, origin);
+      if (!list || !Array.isArray(list) || !list.length) {
+        throw new Error(`Aucun loader ${instance.loader} disponible pour Minecraft ${instance.mcVersion}.`);
       }
-      const loaderVer = publicVersion(selected.loader.version);
-      const customId = `${instance.loader}-loader-${loaderVer}-${mcVersion}`;
-      const customDir = path.join(sharedMcRoot, 'versions', customId);
-      const customJsonPath = path.join(customDir, `${customId}.json`);
-
-      fs.mkdirSync(customDir, { recursive: true });
-      const profileUrl = `${endpoint}/${encodeURIComponent(loaderVer)}/profile/json`;
-      const profileJson = await fetchJson(profileUrl, { requiredOrigin: origin });
-      profileJson.id = customId;
-      fs.writeFileSync(customJsonPath, JSON.stringify(profileJson, null, 2), 'utf8');
-      return customId;
+      const selected = !loaderVer || loaderVer === 'latest' ? list[0] : list.find((entry) => entry.loader?.version === loaderVer);
+      loaderVer = publicVersion(selected?.loader?.version);
     }
 
-    // NeoForge & Forge via official headless installer (--installClient)
-    if (instance.loader === 'neoforge' || instance.loader === 'forge') {
-      const profilesPath = path.join(sharedMcRoot, 'launcher_profiles.json');
-      writeJsonSync(profilesPath, { profiles: {} }, { createOnly: true });
+    const customId = `${instance.loader}-loader-${loaderVer}-${instance.mcVersion}`;
+    const customDir = path.join(sharedMcRoot, 'versions', customId);
+    const customJsonPath = path.join(customDir, `${customId}.json`);
 
-      let loaderVer = instance.loaderVersion;
-      let installerUrl = '';
-      let expectedCustomId = '';
-
-      if (instance.loader === 'neoforge') {
-        if (!loaderVer || loaderVer === 'latest') {
-          const nfData = await fetchJson(
-            'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge'
-          );
-          const parts = instance.mcVersion.split('.');
-          const prefix =
-            parts[0] === '1' && parts.length >= 2
-              ? `${parts[1]}.${parts[2] || '0'}.`
-              : `${instance.mcVersion}.`;
-          const allVers = (nfData.versions || []).reverse();
-          loaderVer = prefix ? allVers.find((v) => v.startsWith(prefix)) : null;
-        }
-        if (!loaderVer) {
-          throw new Error(`Aucune version NeoForge disponible pour Minecraft ${instance.mcVersion}.`);
-        }
-        loaderVer = publicVersion(loaderVer);
-        expectedCustomId = `neoforge-${loaderVer}`;
-        installerUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${loaderVer}/neoforge-${loaderVer}-installer.jar`;
-      } else {
-        if (!loaderVer || loaderVer === 'latest') {
-          const promos = await fetchJson(
-            'https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json'
-          );
-          const p = promos.promos || {};
-          loaderVer = p[`${instance.mcVersion}-recommended`] || p[`${instance.mcVersion}-latest`];
-        }
-        if (!loaderVer) {
-          throw new Error(`Aucune version Forge disponible pour Minecraft ${instance.mcVersion}.`);
-        }
-        loaderVer = publicVersion(loaderVer);
-        const fullForgeVer = `${mcVersion}-${loaderVer}`;
-        expectedCustomId = `${instance.mcVersion}-forge-${loaderVer}`;
-        installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${fullForgeVer}/forge-${fullForgeVer}-installer.jar`;
-      }
-
-      const existingJson = path.join(sharedMcRoot, 'versions', expectedCustomId, `${expectedCustomId}.json`);
-      if (fs.existsSync(existingJson)) {
-        return expectedCustomId;
-      }
-
-      const installerDir = fs.mkdtempSync(path.join(getBaseDataDir(), '.lumina-installer-'));
-      try {
-        const installerJar = path.join(installerDir, 'installer.jar');
-        sendToRenderer('game:log', {
-          instanceId,
-          level: 'info',
-          text: `[LuminaMC] Téléchargement de l’installateur ${instance.loader.toUpperCase()} (${loaderVer})...`,
-        });
-        const installerOrigin = instance.loader === 'neoforge'
-          ? 'https://maven.neoforged.net'
-          : 'https://maven.minecraftforge.net';
-        await downloadFile(installerUrl, installerJar, undefined, installerOrigin);
-
-        sendToRenderer('game:state', {
-          instanceId,
-          status: 'installing',
-          message: `Étape 3/5 : Installation du profil ${instance.loader.toUpperCase()} (${loaderVer})...`,
-        });
-
-        await new Promise((resolve, reject) => {
-          const proc = spawn(javaPath || 'java', ['-jar', installerJar, '--installClient', sharedMcRoot], {
-            cwd: sharedMcRoot,
-          });
-          proc.stdout.on('data', (d) =>
-            sendToRenderer('game:log', { instanceId, level: 'debug', text: d.toString().trim() })
-          );
-          proc.stderr.on('data', (d) =>
-            sendToRenderer('game:log', { instanceId, level: 'warn', text: d.toString().trim() })
-          );
-          proc.on('close', (code) => {
-            if (code === 0) resolve();
-            else reject(new Error(`L’installateur ${instance.loader} s’est terminé avec le code ${code}`));
-          });
-          proc.on('error', reject);
-        });
-
-        return expectedCustomId;
-      } finally {
-        fs.rmSync(installerDir, { recursive: true, force: true });
-      }
-    }
-  } catch (loaderErr) {
-    // Graceful fallback to Vanilla if user picked a loader on a version that doesn't support it (e.g. MC 1.0 or brand new snapshot)
-    sendToRenderer('game:log', {
-      instanceId,
-      level: 'warn',
-      text: `[LuminaMC] ${loaderErr.message} -> Basculement automatique de l'instance en mode Vanilla pour Minecraft ${instance.mcVersion}.`,
-    });
-    instance.loader = 'vanilla';
-    instance.loaderVersion = '';
-    const instMetaPath = path.join(getInstancesDir(), instanceId, 'instance.json');
-    try {
-      const cur = JSON.parse(fs.readFileSync(instMetaPath, 'utf8'));
-      writeJsonSync(instMetaPath, { ...cur, loader: 'vanilla', loaderVersion: '' });
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-    return null;
+    fs.mkdirSync(customDir, { recursive: true });
+    const profileUrl =
+      instance.loader === 'fabric'
+        ? `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}/${encodeURIComponent(loaderVer)}/profile/json`
+        : `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(mcVersion)}/${encodeURIComponent(loaderVer)}/profile/json`;
+    const profileJson = await loaderJson(profileUrl, instance.loader === 'fabric' ? 'https://meta.fabricmc.net' : 'https://meta.quiltmc.org');
+    if (profileJson.inheritsFrom !== mcVersion) throw new Error('Version Minecraft ou du modloader invalide.');
+    profileJson.id = customId;
+    writeJsonSync(customJsonPath, profileJson);
+    return customId;
   }
 
-  return null;
+  // NeoForge & Forge via official headless installer (--installClient)
+  if (instance.loader === 'neoforge' || instance.loader === 'forge') {
+    const profilesPath = path.join(sharedMcRoot, 'launcher_profiles.json');
+    writeJsonSync(profilesPath, { profiles: {} }, { createOnly: true });
+
+    let loaderVer = instance.loaderVersion;
+    let installerUrl = '';
+    let expectedCustomId = '';
+
+    if (instance.loader === 'neoforge') {
+      if (!loaderVer || loaderVer === 'latest') {
+        const nfData = await loaderJson(
+          'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge', 'https://maven.neoforged.net'
+        );
+        const parts = instance.mcVersion.split('.');
+        const prefix =
+          parts[0] === '1' && parts.length >= 2
+            ? `${parts[1]}.${parts[2] || '0'}.`
+            : `${instance.mcVersion}.`;
+        const allVers = (nfData.versions || []).reverse();
+        loaderVer = prefix ? allVers.find((v) => v.startsWith(prefix)) : null;
+      }
+      if (!loaderVer) {
+        throw new Error(`Aucune version NeoForge disponible pour Minecraft ${instance.mcVersion}.`);
+      }
+      publicVersion(loaderVer);
+      expectedCustomId = `neoforge-${loaderVer}`;
+      installerUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${loaderVer}/neoforge-${loaderVer}-installer.jar`;
+    } else {
+      if (!loaderVer || loaderVer === 'latest') {
+        const promos = await loaderJson(
+          'https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json', 'https://files.minecraftforge.net'
+        );
+        const p = promos.promos || {};
+        loaderVer = p[`${instance.mcVersion}-recommended`] || p[`${instance.mcVersion}-latest`];
+      }
+      if (!loaderVer) {
+        throw new Error(`Aucune version Forge disponible pour Minecraft ${instance.mcVersion}.`);
+      }
+      publicVersion(loaderVer);
+      const fullForgeVer = `${instance.mcVersion}-${loaderVer}`;
+      expectedCustomId = `${instance.mcVersion}-forge-${loaderVer}`;
+      installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${fullForgeVer}/forge-${fullForgeVer}-installer.jar`;
+    }
+
+    const existingJson = path.join(sharedMcRoot, 'versions', expectedCustomId, `${expectedCustomId}.json`);
+    if (fs.existsSync(existingJson)) {
+      return expectedCustomId;
+    }
+
+    const installerDir = fs.mkdtempSync(path.join(getBaseDataDir(), '.lumina-installer-'));
+    const installerJar = path.join(installerDir, 'installer.jar');
+    try {
+      sendToRenderer('game:log', {
+        instanceId,
+        level: 'info',
+        text: `[LuminaMC] Téléchargement de l’installateur ${instance.loader.toUpperCase()} (${loaderVer})...`,
+      });
+      const origin = instance.loader === 'neoforge' ? 'https://maven.neoforged.net' : 'https://maven.minecraftforge.net';
+      const fetchImpl = officialFetch(origin);
+      const checksumResponse = await fetchImpl(installerUrl + '.sha1', { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) });
+      if (!checksumResponse.ok || !checksumResponse.body) {
+        await checksumResponse.body?.cancel().catch(() => {});
+        throw new Error('Installateur du modloader non v\u00e9rifi\u00e9.');
+      }
+      let checksum = '';
+      for await (const chunk of checksumResponse.body) {
+        checksum += Buffer.from(chunk).toString('ascii');
+        if (checksum.length > 200) throw new Error('Installateur du modloader non v\u00e9rifi\u00e9.');
+      }
+      const sha1 = checksum.trim();
+      if (!/^[a-f0-9]{40}$/i.test(sha1)) throw new Error('Installateur du modloader non v\u00e9rifi\u00e9.');
+      await installDownload(installerUrl, installerJar, { signal, sha1, fetchImpl });
+      signal.throwIfAborted();
+
+      sendToRenderer('game:state', {
+        instanceId,
+        status: 'installing',
+        message: `Étape 3/5 : Installation du profil ${instance.loader.toUpperCase()} (${loaderVer})...`,
+      });
+
+      await new Promise((resolve, reject) => {
+        const proc = spawn(javaPath || 'java', ['-jar', installerJar, '--installClient', sharedMcRoot], {
+          cwd: sharedMcRoot,
+          signal,
+        });
+        proc.stdout.on('data', (d) =>
+          sendToRenderer('game:log', { instanceId, level: 'debug', text: d.toString().trim() })
+        );
+        proc.stderr.on('data', (d) =>
+          sendToRenderer('game:log', { instanceId, level: 'warn', text: d.toString().trim() })
+        );
+        proc.on('close', (code) => {
+          try {
+            fs.unlinkSync(installerJar);
+          } catch {}
+          if (code === 0) resolve();
+          else reject(new Error(`L’installateur ${instance.loader} s’est terminé avec le code ${code}`));
+        });
+        proc.on('error', (error) => { if (!signal.aborted) reject(error); });
+      });
+
+      return expectedCustomId;
+    } finally { fs.rmSync(installerDir, { recursive: true, force: true }); }
+  }
+  throw new Error('Version Minecraft ou du modloader invalide.');
 }
 
-// ============================================================================
-// IPC: game:install (Téléchargement & Installation dédiée de l'instance)
 // ============================================================================
 
 ipcMain.handle('game:install', async (_e, instanceId) => {
-  if (installingInstances.has(instanceId)) {
-    throw new Error('Le téléchargement de cette instance est déjà en cours.');
+  if (isInstanceOperationBusy(instanceId) || repairs.size || installingInstances.size || launchingInstances.size || runningGames.size) {
+    throw new Error('Une opération Minecraft est déjà en cours.');
   }
 
-  const instDir = path.join(getInstancesDir(), instanceId);
-  const metaPath = path.join(instDir, 'instance.json');
+  const instDir = instanceDirectory(getInstancesDir(), instanceId);
+  const metaPath = instanceMetadata(instDir);
   if (!fs.existsSync(metaPath)) throw new Error('Instance introuvable.');
 
   const instance = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
@@ -2533,6 +2766,9 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
   ensureInstanceFolders(instDir);
 
   installingInstances.add(instanceId);
+  const installation = new AbortController();
+  installationControllers.set(instanceId, installation);
+  const { signal } = installation;
 
   try {
     sendToRenderer('game:log', {
@@ -2548,7 +2784,8 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
       message: `Étape 1/5 : Récupération des métadonnées Minecraft ${instance.mcVersion}...`,
     });
 
-    const manifest = await fetchJson('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
+    const manifest = await installManifest('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', signal);
+    checkInstallationCanceled(instanceId);
     const verEntry = (manifest.versions || []).find((v) => v.id === instance.mcVersion);
     if (!verEntry) {
       throw new Error(`Version Minecraft "${instance.mcVersion}" introuvable dans le catalogue Mojang.`);
@@ -2559,8 +2796,9 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
     const versionJsonPath = path.join(versionDir, `${instance.mcVersion}.json`);
     const versionJarPath = path.join(versionDir, `${instance.mcVersion}.jar`);
 
-    const versionJson = await fetchJson(verEntry.url);
-    fs.writeFileSync(versionJsonPath, JSON.stringify(versionJson, null, 2), 'utf8');
+    await installDownload(verEntry.url, versionJsonPath, { signal, sha1: verEntry.sha1 });
+    checkInstallationCanceled(instanceId);
+    const versionJson = JSON.parse(fs.readFileSync(versionJsonPath, 'utf8'));
 
     // 2. Check / Install required exact Java Runtime (8, 17, 21, or 25)
     sendToRenderer('game:state', {
@@ -2568,15 +2806,17 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
       status: 'installing',
       message: 'Étape 2/5 : Vérification du runtime Java requis...',
     });
-    const javaPath = await resolveOrInstallJavaForInstance(instance, instanceId, cfg, versionJson);
+    const javaPath = await resolveOrInstallJavaForInstance(instance, instanceId, cfg, versionJson, signal);
+    checkInstallationCanceled(instanceId);
 
-    if (!fs.existsSync(versionJarPath) || fs.statSync(versionJarPath).size < 50000) {
+    if (!(await cachedArtifactMatches(versionJarPath, { signal, ...versionJson.downloads.client }))) {
       sendToRenderer('game:log', {
         instanceId,
         level: 'info',
         text: `[LuminaMC] Téléchargement du client officiel ${instance.mcVersion}.jar...`,
       });
-      await downloadFile(versionJson.downloads.client.url, versionJarPath, (prog) => {
+      sendToRenderer('game:state', { instanceId, status: 'installing', message: `Téléchargement du client Minecraft ${instance.mcVersion}…` });
+      await installDownload(versionJson.downloads.client.url, versionJarPath, { signal, sha1: versionJson.downloads.client.sha1, size: versionJson.downloads.client.size, onProgress: (prog) => {
         sendToRenderer('game:progress', {
           instanceId,
           type: `Client Minecraft ${instance.mcVersion}`,
@@ -2584,10 +2824,11 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
           total: prog.totalBytes,
           percent: prog.percent,
         });
-      });
+      } });
     }
 
     // 3. Prepare Modloader Profile (Fabric / Quilt / NeoForge / Forge)
+    checkInstallationCanceled(instanceId);
     let customVersionId = null;
     let loaderJson = null;
     if (instance.loader && instance.loader !== 'vanilla') {
@@ -2596,7 +2837,8 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
         status: 'installing',
         message: `Étape 3/5 : Configuration du loader ${instance.loader.toUpperCase()}...`,
       });
-      customVersionId = await prepareModloaderProfile(instance, verEntry.id, sharedMcRoot, javaPath, instanceId);
+      customVersionId = await prepareModloaderProfile(instance, verEntry.id, sharedMcRoot, javaPath, instanceId, signal);
+      checkInstallationCanceled(instanceId);
       if (customVersionId) {
         const customJsonPath = path.join(sharedMcRoot, 'versions', customVersionId, `${customVersionId}.json`);
         if (fs.existsSync(customJsonPath)) {
@@ -2634,17 +2876,13 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
     }
 
     let completedLibs = 0;
-    const totalLibs = allArtifacts.length;
+    const totalLibs = new Set(allArtifacts.map((art) => art.relPath)).size;
     const nativeJarPaths = [];
 
-    await runParallelPool(allArtifacts, 12, async (art) => {
-      const targetJar = path.join(librariesDir, art.relPath);
-      if (!fs.existsSync(targetJar) || fs.statSync(targetJar).size === 0) {
-        try {
-          await downloadWithAgent(art.url, targetJar);
-        } catch (err) {
-          console.warn('Library download warning:', art.url, err.message);
-        }
+    await runInstallPool([...new Map(allArtifacts.map((art) => [art.relPath, art])).values()], 12, signal, async (art) => {
+      const targetJar = resolveContainedPath(librariesDir, art.relPath);
+      if (!(await cachedArtifactMatches(targetJar, { signal, sha1: art.sha1, size: art.size }))) {
+        await installDownload(art.url, targetJar, { signal, sha1: art.sha1, size: art.size });
       }
       if (art.isNative && fs.existsSync(targetJar)) {
         nativeJarPaths.push(targetJar);
@@ -2661,6 +2899,7 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
       }
     });
 
+    checkInstallationCanceled(instanceId);
     ensureNativesLayoutAndExtract(nativesDir, nativeJarPaths);
 
     // 5. Download Asset Index & Missing Game Assets
@@ -2676,61 +2915,46 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
     fs.mkdirSync(indexesDir, { recursive: true });
     fs.mkdirSync(objectsDir, { recursive: true });
 
-    const assetIndexId = versionJson.assetIndex.id;
+    const assetIndexId = publicVersion(versionJson.assetIndex.id);
     const assetIndexPath = path.join(indexesDir, `${assetIndexId}.json`);
-    if (!fs.existsSync(assetIndexPath)) {
-      await downloadWithAgent(versionJson.assetIndex.url, assetIndexPath);
+    if (!(await cachedArtifactMatches(assetIndexPath, { signal, ...versionJson.assetIndex }))) {
+      await installDownload(versionJson.assetIndex.url, assetIndexPath, { signal, sha1: versionJson.assetIndex.sha1, size: versionJson.assetIndex.size });
     }
 
     const assetIndexData = JSON.parse(fs.readFileSync(assetIndexPath, 'utf8'));
     const assetObjects = Object.values(assetIndexData.objects || {});
-    const uniqueHashes = Array.from(new Set(assetObjects.map((o) => o.hash)));
-
-    const missingHashes = uniqueHashes.filter((hash) => {
-      const p = path.join(objectsDir, hash.slice(0, 2), hash);
-      return !fs.existsSync(p);
-    });
-
-    const totalAssets = uniqueHashes.length;
-    let doneAssets = totalAssets - missingHashes.length;
-
-    sendToRenderer('game:progress', {
-      instanceId,
-      type: 'Assets Minecraft',
-      task: doneAssets,
-      total: totalAssets,
-      percent: Math.round((doneAssets / Math.max(1, totalAssets)) * 100),
-    });
-
-    if (missingHashes.length > 0) {
-      await runParallelPool(missingHashes, 20, async (hash) => {
-        const sub = hash.slice(0, 2);
-        const dest = path.join(objectsDir, sub, hash);
-        const url = `https://resources.download.minecraft.net/${sub}/${hash}`;
-        try {
-          await downloadWithAgent(url, dest);
-        } catch (err) {
-          // Retry once
-          try {
-            await downloadWithAgent(url, dest);
-          } catch {}
-        }
-        doneAssets++;
-        if (doneAssets % 25 === 0 || doneAssets === totalAssets) {
-          sendToRenderer('game:progress', {
-            instanceId,
-            type: 'Assets Minecraft',
-            task: doneAssets,
-            total: totalAssets,
-            percent: Math.round((doneAssets / Math.max(1, totalAssets)) * 100),
-          });
-        }
-      });
+    const uniqueAssets = new Map();
+    for (const asset of assetObjects) {
+      if (!asset || !/^[a-f0-9]{40}$/.test(asset.hash)) throw new Error('Le catalogue des ressources Minecraft est invalide.');
+      uniqueAssets.set(asset.hash, asset.size);
     }
+    const totalAssets = uniqueAssets.size;
+    let doneAssets = 0;
+    await runInstallPool([...uniqueAssets], 16, signal, async ([hash, size]) => {
+      const sub = hash.slice(0, 2);
+      const dest = path.join(objectsDir, sub, hash);
+      const url = 'https://resources.download.minecraft.net/' + sub + '/' + hash;
+      if (!(await cachedArtifactMatches(dest, { signal, sha1: hash, size }))) {
+        try {
+          await installDownload(url, dest, { signal, sha1: hash, size });
+        } catch (err) {
+          if (signal.aborted) throw err;
+          await installDownload(url, dest, { signal, sha1: hash, size });
+        }
+      }
+      doneAssets++;
+      if (doneAssets % 25 === 0 || doneAssets === totalAssets) {
+        sendToRenderer('game:progress', {
+          instanceId, type: 'Assets Minecraft', task: doneAssets, total: totalAssets,
+          percent: Math.round((doneAssets / Math.max(1, totalAssets)) * 100),
+        });
+      }
+    });
 
     // Reconstruct virtual/mapped assets for legacy versions (e.g. MC 1.0 - 1.7.2 pre-1.6 / legacy)
     reconstructLegacyVirtualAssets(assetIndexId, assetIndexData, assetsDir, instDir);
 
+    checkInstallationCanceled(instanceId);
     // 6. Mark instance as installed & ready to launch!
     const freshMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
     freshMeta.loader = instance.loader;
@@ -2757,6 +2981,10 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
       instances: getAllInstances(),
     };
   } catch (err) {
+    if (signal.aborted || err.code === 'INSTALL_CANCELED') {
+      sendToRenderer('game:state', { instanceId, status: 'stopped', message: 'Installation annulée. Les fichiers déjà téléchargés sont conservés pour une reprise.' });
+      return { canceled: true, instanceId, instances: getAllInstances() };
+    }
     sendToRenderer('game:log', {
       instanceId,
       level: 'error',
@@ -2770,6 +2998,7 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
     throw err;
   } finally {
     installingInstances.delete(instanceId);
+    installationControllers.delete(instanceId);
   }
 });
 
@@ -2777,16 +3006,30 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
 // IPC: game:launch (Lancement d'une instance déjà téléchargée)
 // ============================================================================
 
-ipcMain.handle('game:launch', async (_e, instanceId) => {
-  if (runningGames.has(instanceId)) {
-    throw new Error('Cette instance est déjà en cours d’exécution.');
+ipcMain.handle('game:launch', async (_event, instanceId) => {
+  if (isInstanceOperationBusy(instanceId) || repairs.size || installingInstances.size) {
+    throw new Error('Une opération Minecraft est déjà en cours.');
   }
-  if (installingInstances.has(instanceId)) {
-    throw new Error('Veuillez attendre la fin du téléchargement de l’instance.');
-  }
+  const launch = new AbortController();
+  launchingInstances.set(instanceId, launch);
+  try {
+    return await launchInstance(instanceId, launch.signal);
+  } catch (error) {
+    if (launch.signal.aborted) {
+      sendToRenderer('game:state', { instanceId, status: 'stopped' });
+      return { status: 'canceled', instanceId };
+    }
+    sendToRenderer('game:log', {
+      instanceId, level: 'error', text: '[Erreur Lancement] ' + error.message,
+    });
+    sendToRenderer('game:state', { instanceId, status: 'error', message: error.message });
+    throw error;
+  } finally { launchingInstances.delete(instanceId); }
+});
 
-  const instDir = path.join(getInstancesDir(), instanceId);
-  const metaPath = path.join(instDir, 'instance.json');
+async function launchInstance(instanceId, signal) {
+  const instDir = instanceDirectory(getInstancesDir(), instanceId);
+  const metaPath = instanceMetadata(instDir);
   if (!fs.existsSync(metaPath)) throw new Error('Instance introuvable.');
   const instance = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
 
@@ -2827,7 +3070,7 @@ ipcMain.handle('game:launch', async (_e, instanceId) => {
 
   // Resolve or auto-install the exact required Java version (e.g. Java 25 for 26.3, Java 8 for 1.0)
   const requiredMajor = getRequiredJavaMajor(instance.mcVersion, versionJson);
-  const javaPath = await resolveOrInstallJavaForInstance(instance, instanceId, cfg, versionJson);
+  const javaPath = await resolveOrInstallJavaForInstance(instance, instanceId, cfg, versionJson, signal);
 
   let loaderJson = null;
   if (instance.customVersionId) {
@@ -2902,7 +3145,7 @@ ipcMain.handle('game:launch', async (_e, instanceId) => {
     '${classpath_separator}': cpSeparator,
     '${version_name}': instance.customVersionId || instance.mcVersion,
     '${launcher_name}': 'LuminaMC',
-    '${launcher_version}': '1.0.0',
+    '${launcher_version}': app.getVersion(),
     '${classpath}': classpathString,
   };
 
@@ -2949,7 +3192,7 @@ ipcMain.handle('game:launch', async (_e, instanceId) => {
           `-Dorg.lwjgl.system.SharedLibraryExtractPath=${nativesDir}`,
           `-Dio.netty.native.workdir=${nativesDir}`,
           '-Dminecraft.launcher.brand=LuminaMC',
-          '-Dminecraft.launcher.version=1.0.0',
+          `-Dminecraft.launcher.version=${app.getVersion()}`,
         ];
 
   const legacyJava8Fixes =
@@ -3082,6 +3325,7 @@ ipcMain.handle('game:launch', async (_e, instanceId) => {
     }
   }
 
+  signal.throwIfAborted();
   const finalSpawnArgs = [...jvmArgs, mainClass, ...gameArgs];
 
   // Update lastPlayed
@@ -3090,90 +3334,76 @@ ipcMain.handle('game:launch', async (_e, instanceId) => {
 
   const startTime = Date.now();
 
-  try {
-    const childProc = spawn(javaPath, finalSpawnArgs, {
-      cwd: instDir,
-      detached: false,
-    });
+  const childProc = spawn(javaPath, finalSpawnArgs, {
+    cwd: instDir,
+    detached: false,
+  });
+  let started = false;
+  runningGames.set(instanceId, childProc);
 
-    runningGames.set(instanceId, childProc);
-    sendToRenderer('game:state', {
-      instanceId,
-      status: 'running',
-      message: 'Minecraft est en cours d’exécution',
-    });
+  childProc.stdout.on('data', (data) => {
+    const lines = data.toString('utf8').split(/\r?\n/).filter(Boolean);
+    for (const line of lines) {
+      sendToRenderer('game:log', { instanceId, level: 'stdout', text: line });
+    }
+  });
 
-    childProc.stdout.on('data', (data) => {
-      const lines = data.toString('utf8').split(/\r?\n/).filter(Boolean);
-      for (const line of lines) {
-        sendToRenderer('game:log', { instanceId, level: 'stdout', text: line });
-      }
-    });
+  childProc.stderr.on('data', (data) => {
+    const lines = data.toString('utf8').split(/\r?\n/).filter(Boolean);
+    for (const line of lines) {
+      sendToRenderer('game:log', { instanceId, level: 'warn', text: line });
+    }
+  });
 
-    childProc.stderr.on('data', (data) => {
-      const lines = data.toString('utf8').split(/\r?\n/).filter(Boolean);
-      for (const line of lines) {
-        sendToRenderer('game:log', { instanceId, level: 'warn', text: line });
-      }
-    });
-
-    childProc.on('error', (err) => {
-      runningGames.delete(instanceId);
-      sendToRenderer('game:log', {
-        instanceId,
-        level: 'error',
-        text: `[Erreur Processus Java] ${err.message}`,
-      });
-      sendToRenderer('game:state', {
-        instanceId,
-        status: 'error',
-        message: err.message,
-      });
-    });
-
-    childProc.on('close', (code) => {
-      runningGames.delete(instanceId);
-      const elapsedMins = Math.max(1, Math.round((Date.now() - startTime) / 60000));
-      try {
-        const cur = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-        cur.playtimeMinutes = (cur.playtimeMinutes || 0) + elapsedMins;
-        fs.writeFileSync(metaPath, JSON.stringify(cur, null, 2), 'utf8');
-      } catch {}
-
-      sendToRenderer('game:log', {
-        instanceId,
-        level: code === 0 ? 'info' : 'warn',
-        text: `[LuminaMC] Processus Minecraft terminé (code: ${code}).`,
-      });
-      sendToRenderer('game:state', { instanceId, status: 'stopped', code });
-    });
-
-    return { status: 'launched', instanceId };
-  } catch (err) {
-    runningGames.delete(instanceId);
+  childProc.on('error', (err) => {
+    if (!started) return; // Launch's rejection reports a terminal error.
+    requestedGameStops.delete(childProc);
     sendToRenderer('game:log', {
-      instanceId,
-      level: 'error',
-      text: `[Erreur Lancement] ${err.message}`,
+      instanceId, level: 'error', text: '[Erreur Processus Java] ' + err.message,
     });
-    sendToRenderer('game:state', {
-      instanceId,
-      status: 'error',
-      message: err.message,
+    // The child can still be running after a failed kill; retain ownership until close.
+  });
+
+  childProc.once('close', (code) => {
+    const requestedStop = requestedGameStops.delete(childProc);
+    if (runningGames.get(instanceId) === childProc) runningGames.delete(instanceId);
+    if (!started) return;
+    const elapsedMins = Math.max(1, Math.round((Date.now() - startTime) / 60000));
+    try {
+      const cur = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      cur.playtimeMinutes = (cur.playtimeMinutes || 0) + elapsedMins;
+      writeJsonSync(metaPath, cur);
+    } catch {}
+
+    sendToRenderer('game:log', {
+      instanceId, level: code === 0 || requestedStop ? 'info' : 'warn',
+      text: '[LuminaMC] Processus Minecraft terminé (code: ' + code + ').',
     });
-    throw err;
+    sendToRenderer('game:state', gameCloseState(instanceId, code, requestedStop));
+  });
+
+  try {
+    await waitForGameSpawn(childProc);
+  } catch (error) {
+    if (runningGames.get(instanceId) === childProc) runningGames.delete(instanceId);
+    throw error;
   }
-});
+  started = true;
+  sendToRenderer('game:state', {
+    instanceId,
+    status: 'running',
+    message: "Minecraft est en cours d'exécution",
+  });
+  return { status: 'launched', instanceId };
+}
 
 ipcMain.handle('game:stop', async (_e, instanceId) => {
   const proc = runningGames.get(instanceId);
-  if (proc) {
-    try {
-      proc.kill();
-    } catch {}
-    runningGames.delete(instanceId);
-  }
-  sendToRenderer('game:state', { instanceId, status: 'stopped', code: -1 });
+  if (proc) return requestGameStop(proc, requestedGameStops);
+  const launch = launchingInstances.get(instanceId);
+  if (!launch) return false;
+  launch.abort();
+  // Launch emits its terminal state after preparation releases shared resources.
   return true;
 });
 

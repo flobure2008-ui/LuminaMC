@@ -1,7 +1,7 @@
 {
   "name": "lumina-mc-launcher",
   "productName": "LuminaMC",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Launcher Minecraft Multiversion Minimaliste & Glassmorphisme (Mods, Shaders, Resource Packs, Datapacks, Modpacks, Modrinth & CurseForge, Skins 3D, Microsoft Auth)",
   "homepage": "https://github.com/flobure2008-ui/LuminaMC",
   "repository": {

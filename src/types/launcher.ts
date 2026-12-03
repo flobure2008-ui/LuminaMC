@@ -46,6 +46,7 @@ export interface MinecraftInstance {
   isInstalled?: boolean;
   installed?: boolean;
   installedAt?: string;
+  restoredAt?: string;
   counts?: InstanceCounts;
   installedMeta?: Record<string, InstalledItemMeta>;
 }
@@ -71,6 +72,7 @@ export interface WardrobeSkin {
 }
 
 export interface LauncherSettings {
+  language?: 'fr' | 'en';
   minRamMb: number;
   maxRamMb: number;
   width: number;
@@ -83,6 +85,7 @@ export interface LauncherSettings {
   concurrentDownloads: number;
   themeAccent: 'indigo' | 'cyan' | 'emerald' | 'rose' | 'violet';
   glassBlur: number;
+  animationsEnabled?: boolean;
   backgroundStyle: 'aurora' | 'midnight' | 'nebula';
   dataPath?: string;
 }
@@ -203,4 +206,11 @@ export interface JavaProgressEvent {
   status: 'downloading' | 'extracting' | 'completed' | 'error';
   percent: number;
   message: string;
+}
+
+export interface AppUpdateInfo {
+  status: 'update-available' | 'up-to-date' | 'unavailable' | 'unsupported';
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseUrl: string | null;
 }

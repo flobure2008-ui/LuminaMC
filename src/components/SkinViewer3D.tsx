@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import React, { useEffect, useRef } from 'react';
 import * as skinview3d from 'skinview3d';
 
@@ -190,7 +191,7 @@ export const SkinViewer3D: React.FC<SkinViewer3DProps> = ({
         justifyContent: 'center',
         cursor: 'grab',
       }}
-      title="Glisser pour pivoter le modèle 3D • Molette pour zoomer"
+      title={tr("Glisser pour pivoter le modèle 3D • Molette pour zoomer")}
     >
       <canvas ref={canvasRef} />
     </div>
