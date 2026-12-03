@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
   Coffee,
   Cpu,
+  ArrowDownToLine,
   Download,
   FolderOpen,
   Key,
@@ -38,6 +40,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [detectingJava, setDetectingJava] = useState(false);
   const [installingMajor, setInstallingMajor] = useState<number | null>(null);
   const [savedToast, setSavedToast] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<Awaited<ReturnType<typeof launcherBridge.checkForUpdates>> | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [confirmDownload, setConfirmDownload] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
+  const [downloadComplete, setDownloadComplete] = useState(false);
+
+  useEffect(() => launcherBridge.onUpdateDownloadProgress(({ percent }) => setDownloadPercent(percent)), []);
 
   useEffect(() => {
     setForm(settings);
@@ -77,8 +88,87 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setTimeout(() => setSavedToast(false), 2200);
   };
 
+  const handleCheckForUpdates = async () => {
+    if (updateInfo?.status === 'update-available' && updateInfo.releaseUrl) {
+      setConfirmDownload(true);
+      return;
+    }
+    setCheckingUpdates(true);
+    setUpdateError(null);
+    try {
+      const result = await launcherBridge.checkForUpdates();
+      setUpdateInfo(result);
+    } catch (error) {
+      setUpdateError(error instanceof Error ? error.message : 'La vérification a échoué. Réessaie plus tard.');
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const handleDownloadUpdate = async () => {
+    setConfirmDownload(false);
+    setDownloadingUpdate(true);
+    setDownloadPercent(null);
+    setUpdateError(null);
+    try {
+      const result = await launcherBridge.downloadUpdate();
+      if (!result.canceled) setDownloadComplete(true);
+    } catch (error) {
+      setUpdateError(error instanceof Error ? error.message : 'Le téléchargement a échoué.');
+    } finally {
+      setDownloadingUpdate(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <section className="glass-card" aria-labelledby="app-update-heading" style={{ padding: 22, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Download size={20} color="var(--accent-secondary)" />
+          <div>
+            <h3 id="app-update-heading" className="heading-font" style={{ fontSize: 17, fontWeight: 700 }}>
+              Mise à jour de LuminaMC
+            </h3>
+            <p aria-live="polite" style={{ fontSize: 12.5, color: updateError ? '#f87171' : 'var(--text-secondary)', marginTop: 3 }}>
+              {updateError || (downloadComplete ? 'Téléchargement terminé. Ouvre le dossier pour lancer l’installateur.' : downloadingUpdate ? `Téléchargement en cours${downloadPercent === null ? '…' : ` : ${downloadPercent} %`}` : confirmDownload ? `Télécharger la version ${updateInfo?.latestVersion} ?` : updateInfo?.status === 'update-available'
+                ? `Version ${updateInfo.latestVersion} disponible (version actuelle : ${updateInfo.currentVersion}).`
+                : updateInfo?.status === 'up-to-date'
+                ? `Aucune mise à jour trouvée. LuminaMC est à jour (${updateInfo.currentVersion}).`
+                : updateInfo?.status === 'unavailable'
+                ? 'Aucune version stable avec installateur Windows n’a été trouvée sur GitHub.'
+                : updateInfo?.status === 'unsupported'
+                ? 'La vérification des mises à jour est disponible dans l’application de bureau.'
+                : 'Vérifiez les versions stables publiées sur GitHub.')}
+            </p>
+          </div>
+        </div>
+        {confirmDownload ? <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" className="btn btn-glass" onClick={() => setConfirmDownload(false)}>Plus tard</button>
+          <button type="button" className="btn btn-primary" onClick={handleDownloadUpdate}>Télécharger</button>
+        </div> : downloadComplete ? <button type="button" className="btn btn-glass" onClick={() => launcherBridge.showDownloadedUpdate()}><FolderOpen size={14} /> Ouvrir le dossier</button> : <button
+          type="button"
+          className="btn btn-glass"
+          onClick={handleCheckForUpdates}
+          disabled={checkingUpdates || downloadingUpdate}
+          aria-busy={checkingUpdates || downloadingUpdate}
+          style={updateInfo?.status === 'update-available' || updateInfo?.status === 'up-to-date'
+            ? { color: '#34d399', borderColor: 'rgba(52, 211, 153, 0.42)', background: 'rgba(16, 185, 129, 0.12)' }
+            : undefined}
+        >
+          {checkingUpdates || downloadingUpdate ? <RefreshCw size={14} className="update-spinner" />
+            : updateInfo?.status === 'update-available' ? <ArrowDownToLine size={14} />
+            : updateInfo?.status === 'up-to-date' ? <CheckCircle2 size={14} />
+            : updateError ? <RefreshCw size={14} />
+            : <RefreshCw size={14} />}
+          {downloadingUpdate ? downloadPercent === null ? 'Téléchargement…' : `${downloadPercent} %` : checkingUpdates ? 'Vérification…'
+            : updateInfo?.status === 'update-available' ? 'Télécharger la mise à jour'
+            : updateInfo?.status === 'up-to-date' ? 'Vérifier à nouveau'
+            : updateError ? 'Réessayer'
+            : 'Rechercher une mise à jour'}
+        </button>}
+        {downloadingUpdate && downloadPercent !== null && <progress aria-label="Téléchargement de la mise à jour" value={downloadPercent} max={100} style={{ width: '100%', accentColor: 'var(--accent-primary)' }} />}
+      </section>
+
       {/* Glassmorphism & Minimalist Design Customizer */}
       <div className="glass-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>

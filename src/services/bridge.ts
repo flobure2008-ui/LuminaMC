@@ -1,5 +1,6 @@
 import {
   Account,
+  AppUpdateInfo,
   CatalogItem,
   CatalogProgressEvent,
   GameLogEntry,
@@ -184,6 +185,19 @@ export const launcherBridge = {
     browserState.settings = { ...browserState.settings, ...settings };
     return browserState.settings;
   },
+
+  checkForUpdates: async (): Promise<AppUpdateInfo> => {
+    if (window.luminaAPI) return await window.luminaAPI.checkForUpdates();
+    return { status: 'unsupported', currentVersion: '1.0.0', latestVersion: null, releaseUrl: null };
+  },
+
+  downloadUpdate: async (): Promise<{ canceled: boolean; filePath?: string }> => {
+    if (!window.luminaAPI) throw new Error('Disponible dans l’application de bureau.');
+    return window.luminaAPI.downloadUpdate();
+  },
+  showDownloadedUpdate: () => window.luminaAPI?.showDownloadedUpdate(),
+  onUpdateDownloadProgress: (callback: (data: { percent: number | null }) => void) =>
+    window.luminaAPI?.onUpdateDownloadProgress(callback) || (() => {}),
 
   openExternal: async (url: string) => {
     if (window.luminaAPI) return await window.luminaAPI.openExternal(url);

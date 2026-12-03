@@ -7,6 +7,7 @@ const http = require('http');
 const { execFile, spawn } = require('child_process');
 const AdmZip = require('adm-zip');
 const { resolveContainedPath } = require('./path-utils.cjs');
+const { checkForUpdates } = require('./updater.cjs');
 
 // Fix Windows Chromium disk/GPU cache lock errors ("Unable to move the cache: Accès refusé (0x5)")
 // Preserve permanent userData path BEFORE redirecting volatile Chromium sessionData cache
@@ -498,6 +499,60 @@ ipcMain.handle('app:saveSettings', async (_e, newSettings) => {
   cfg.settings = { ...cfg.settings, ...newSettings };
   saveConfig(cfg);
   return cfg.settings;
+});
+
+ipcMain.handle('app:checkForUpdates', () => checkForUpdates(app.getVersion()));
+
+let updateDownloadActive = false;
+let lastDownloadedUpdate = null;
+ipcMain.handle('app:downloadUpdate', async (event) => {
+  if (updateDownloadActive) throw new Error('Un téléchargement est déjà en cours.');
+  updateDownloadActive = true;
+  let temporaryPath;
+  try {
+    const info = await checkForUpdates(app.getVersion());
+    if (info.status !== 'update-available' || !/^\d+\.\d+\.\d+$/.test(info.latestVersion)) {
+      throw new Error('Aucune mise à jour disponible.');
+    }
+    const filename = `LuminaMC-Setup-${info.latestVersion}.exe`;
+    const choice = await dialog.showSaveDialog(mainWindow, {
+      title: 'Enregistrer la mise à jour LuminaMC',
+      defaultPath: path.join(app.getPath('downloads'), filename),
+      filters: [{ name: 'Installateur Windows', extensions: ['exe'] }],
+    });
+    if (choice.canceled || !choice.filePath) return { canceled: true };
+    temporaryPath = `${choice.filePath}.${crypto.randomBytes(8).toString('hex')}.part`;
+    const tag = info.releaseUrl.split('/').pop();
+    const url = `https://github.com/flobure2008-ui/LuminaMC/releases/download/${tag}/${filename}`;
+    const response = await fetch(url, { signal: AbortSignal.timeout(600000) });
+    if (!response.ok || !response.body) throw new Error(`Téléchargement impossible (HTTP ${response.status}).`);
+    const total = Number(response.headers.get('content-length')) || 0;
+    const stream = fs.createWriteStream(temporaryPath, { flags: 'wx' });
+    let received = 0;
+    try {
+      for await (const chunk of response.body) {
+        received += chunk.length;
+        if (!stream.write(chunk)) await new Promise((resolve, reject) => { stream.once('drain', resolve); stream.once('error', reject); });
+        if (!event.sender.isDestroyed()) event.sender.send('app:updateDownloadProgress', { percent: total ? Math.min(99, Math.floor(received / total * 100)) : null });
+      }
+      await new Promise((resolve, reject) => { stream.end(resolve); stream.once('error', reject); });
+    } catch (error) {
+      stream.destroy();
+      throw error;
+    }
+    if (total && received !== total) throw new Error('Téléchargement incomplet.');
+    fs.renameSync(temporaryPath, choice.filePath);
+    temporaryPath = null;
+    lastDownloadedUpdate = choice.filePath;
+    return { canceled: false, filePath: choice.filePath };
+  } finally {
+    if (temporaryPath) { try { fs.unlinkSync(temporaryPath); } catch {} }
+    updateDownloadActive = false;
+  }
+});
+
+ipcMain.handle('app:showDownloadedUpdate', () => {
+  if (lastDownloadedUpdate && fs.existsSync(lastDownloadedUpdate)) shell.showItemInFolder(lastDownloadedUpdate);
 });
 
 ipcMain.handle('app:openExternal', async (_e, url) => {

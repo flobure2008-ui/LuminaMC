@@ -9,6 +9,14 @@ contextBridge.exposeInMainWorld('luminaAPI', {
   // App state & Config
   getInitialData: () => ipcRenderer.invoke('app:getInitialData'),
   saveSettings: (settings) => ipcRenderer.invoke('app:saveSettings', settings),
+  checkForUpdates: () => ipcRenderer.invoke('app:checkForUpdates'),
+  downloadUpdate: () => ipcRenderer.invoke('app:downloadUpdate'),
+  showDownloadedUpdate: () => ipcRenderer.invoke('app:showDownloadedUpdate'),
+  onUpdateDownloadProgress: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('app:updateDownloadProgress', handler);
+    return () => ipcRenderer.removeListener('app:updateDownloadProgress', handler);
+  },
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
   openPath: (targetPath) => ipcRenderer.invoke('app:openPath', targetPath),
   selectFile: (options) => ipcRenderer.invoke('app:selectFile', options),

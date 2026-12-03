@@ -87,6 +87,13 @@ export interface LauncherSettings {
   dataPath?: string;
 }
 
+export interface AppUpdateInfo {
+  status: 'update-available' | 'up-to-date' | 'unavailable' | 'unsupported';
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseUrl: string | null;
+}
+
 export interface ContentFileItem {
   fileName: string;
   cleanFileName: string;
