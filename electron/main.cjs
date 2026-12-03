@@ -6,9 +6,11 @@ const crypto = require('crypto');
 const https = require('https');
 const http = require('http');
 const { execFile, spawn } = require('child_process');
+const { pipeline } = require('node:stream');
 const AdmZip = require('adm-zip');
 const { resolveContainedPath } = require('./path-utils.cjs');
 const { readScreenshotPreviews } = require('./screenshot-gallery.cjs');
+const { publishFileSync, writeJsonSync, publicVersion, requestUrl } = require('./security-io.cjs');
 
 // Fix Windows Chromium disk/GPU cache lock errors ("Unable to move the cache: Accès refusé (0x5)")
 // Preserve permanent userData path BEFORE redirecting volatile Chromium sessionData cache
@@ -58,6 +60,8 @@ function ensureDirectories() {
   });
 }
 
+// Minecraft offline mode specifies Java's nameUUIDFromBytes (UUID v3).
+// This identifier is not an authentication, integrity, or confidentiality control.
 function generateOfflineUUID(username) {
   const md5Bytes = crypto.createHash('md5').update(`OfflinePlayer:${username}`, 'utf8').digest();
   md5Bytes[6] = (md5Bytes[6] & 0x0f) | 0x30; // Version 3
@@ -78,7 +82,13 @@ function ensureInstanceFolders(instanceDir) {
 function loadConfig() {
   ensureDirectories();
   const cfgPath = getConfigPath();
-  if (!fs.existsSync(cfgPath)) {
+  try {
+    return JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      console.error('Failed to read config.json:', err);
+      return { settings: {}, accounts: [], activeAccountId: null, wardrobe: [] };
+    }
     const defaultAccountId = 'offline-default';
     const initialConfig = {
       settings: {
@@ -127,21 +137,17 @@ function loadConfig() {
         },
       ],
     };
-    fs.writeFileSync(cfgPath, JSON.stringify(initialConfig, null, 2), 'utf8');
-    seedDefaultInstances();
-    return initialConfig;
-  }
-  try {
+    if (writeJsonSync(cfgPath, initialConfig, { createOnly: true })) {
+      seedDefaultInstances();
+      return initialConfig;
+    }
     return JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-  } catch (err) {
-    console.error('Failed to read config.json:', err);
-    return { settings: {}, accounts: [], activeAccountId: null, wardrobe: [] };
   }
 }
 
 function saveConfig(cfg) {
   ensureDirectories();
-  fs.writeFileSync(getConfigPath(), JSON.stringify(cfg, null, 2), 'utf8');
+  writeJsonSync(getConfigPath(), cfg);
 }
 
 function seedDefaultInstances() {
@@ -301,10 +307,11 @@ function checkInstanceReadyOnDisk(inst) {
 }
 
 // Helper for HTTP/HTTPS JSON fetch with redirect support
-function fetchJson(url, options = {}) {
+function fetchJson(url, options = {}, redirects = 0) {
   return new Promise((resolve, reject) => {
-    const reqUrl = new URL(url);
-    const lib = reqUrl.protocol === 'https:' ? https : http;
+    const reqUrl = requestUrl(url, options.requiredOrigin);
+    const carriesPrivateData = options.body != null || Object.keys(options.headers || {}).length > 0;
+    const requiredOrigin = options.requiredOrigin || (carriesPrivateData ? reqUrl.origin : undefined);
     const reqOptions = {
       method: options.method || 'GET',
       headers: {
@@ -314,11 +321,18 @@ function fetchJson(url, options = {}) {
       },
     };
 
-    const req = lib.request(reqUrl, reqOptions, (res) => {
+    const req = https.request(reqUrl, reqOptions, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-        const nextUrl = new URL(res.headers.location, url).toString();
-        return resolve(fetchJson(nextUrl, options));
+        res.resume();
+        if (redirects >= 5) return reject(new Error('Too many JSON request redirects'));
+        try {
+          const nextUrl = new URL(res.headers.location, reqUrl);
+          return resolve(fetchJson(nextUrl, { ...options, requiredOrigin }, redirects + 1));
+        } catch (error) {
+          return reject(error);
+        }
       }
+      res.on('error', reject);
       let raw = '';
       res.on('data', (chunk) => (raw += chunk));
       res.on('end', () => {
@@ -343,13 +357,18 @@ function fetchJson(url, options = {}) {
 }
 
 // Helper for downloading a file to disk with redirect & progress support
-function downloadFile(url, destPath, onProgress) {
+function downloadFile(url, destPath, onProgress, requiredOrigin) {
   return new Promise((resolve, reject) => {
     const dir = path.dirname(destPath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
-    const request = (currentUrl) => {
-      const parsed = new URL(currentUrl);
+    const request = (currentUrl, redirects = 0) => {
+      let parsed;
+      try {
+        parsed = requiredOrigin ? requestUrl(currentUrl, requiredOrigin) : new URL(currentUrl);
+      } catch (error) {
+        return reject(error);
+      }
       const lib = parsed.protocol === 'https:' ? https : http;
       lib
         .get(
@@ -361,10 +380,16 @@ function downloadFile(url, destPath, onProgress) {
           },
           (res) => {
             if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-              const redirectUrl = new URL(res.headers.location, currentUrl).toString();
-              return request(redirectUrl);
+              res.resume();
+              if (redirects >= 5) return reject(new Error('Too many download redirects'));
+              try {
+                return request(new URL(res.headers.location, parsed), redirects + 1);
+              } catch (error) {
+                return reject(error);
+              }
             }
             if (res.statusCode < 200 || res.statusCode >= 300) {
+              res.resume();
               return reject(new Error(`Download failed with status ${res.statusCode} for ${currentUrl}`));
             }
             const totalBytes = parseInt(res.headers['content-length'] || '0', 10);
@@ -382,13 +407,9 @@ function downloadFile(url, destPath, onProgress) {
               }
             });
 
-            res.pipe(fileStream);
-            fileStream.on('finish', () => {
-              fileStream.close(() => resolve(destPath));
-            });
-            fileStream.on('error', (err) => {
-              fs.unlink(destPath, () => {});
-              reject(err);
+            pipeline(res, fileStream, (error) => {
+              if (!error) return resolve(destPath);
+              fs.unlink(destPath, () => reject(error));
             });
           }
         )
@@ -1020,7 +1041,7 @@ ipcMain.handle('instance:update', async (_e, instanceId, updates) => {
   if (!fs.existsSync(metaPath)) throw new Error('Instance introuvable.');
   const current = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
   const updated = { ...current, ...updates, id: instanceId };
-  fs.writeFileSync(metaPath, JSON.stringify(updated, null, 2), 'utf8');
+  writeJsonSync(metaPath, updated);
   return getAllInstances();
 });
 
@@ -1392,10 +1413,12 @@ ipcMain.handle('catalog:install', async (_e, params) => {
   if (item.provider === 'curseforge') {
     const cfg = loadConfig();
     const apiKey = (cfg.settings.curseforgeApiKey || '').trim() || DEFAULT_CF_API_KEY;
-    const filesRes = await fetchJson(
-      `https://api.curseforge.com/v1/mods/${item.id}/files?gameVersion=${encodeURIComponent(instance.mcVersion)}`,
-      { headers: { 'x-api-key': apiKey } }
-    );
+    const filesUrl = new URL(`https://api.curseforge.com/v1/mods/${encodeURIComponent(item.id)}/files`);
+    filesUrl.searchParams.set('gameVersion', publicVersion(instance.mcVersion));
+    const filesRes = await fetchJson(filesUrl, {
+      requiredOrigin: 'https://api.curseforge.com',
+      headers: { 'x-api-key': apiKey },
+    });
     let chosen = (filesRes.data || [])[0];
     if (!chosen && item.latestFiles?.length) {
       chosen = item.latestFiles[0];
@@ -1468,8 +1491,9 @@ ipcMain.handle('catalog:install', async (_e, params) => {
   }
 
   // Record rich metadata in instance.json
-  instance.installedMeta = instance.installedMeta || {};
-  instance.installedMeta[fileName] = {
+  const freshInstance = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+  freshInstance.installedMeta = freshInstance.installedMeta || {};
+  freshInstance.installedMeta[fileName] = {
     title: item.title,
     author: item.author,
     version: versionNumber,
@@ -1478,7 +1502,7 @@ ipcMain.handle('catalog:install', async (_e, params) => {
     projectId: item.id,
     installedAt: new Date().toISOString(),
   };
-  fs.writeFileSync(metaPath, JSON.stringify(instance, null, 2), 'utf8');
+  writeJsonSync(metaPath, freshInstance);
 
   sendToRenderer('catalog:progress', {
     projectId: item.id,
@@ -2135,18 +2159,8 @@ function ensureNativesLayoutAndExtract(nativesDir, nativeJarPaths = []) {
           const data = entry.getData();
           const outRoot = path.join(nativesDir, libName);
           const outJava = path.join(nativesDir, 'java', libName);
-          if (!fs.existsSync(outRoot)) {
-            fs.writeFileSync(outRoot, data);
-            if (process.platform !== 'win32') {
-              try { fs.chmodSync(outRoot, 0o755); } catch {}
-            }
-          }
-          if (!fs.existsSync(outJava)) {
-            fs.writeFileSync(outJava, data);
-            if (process.platform !== 'win32') {
-              try { fs.chmodSync(outJava, 0o755); } catch {}
-            }
-          }
+          publishFileSync(outRoot, data, { createOnly: true, mode: 0o755 });
+          publishFileSync(outJava, data, { createOnly: true, mode: 0o755 });
         }
       }
     } catch {}
@@ -2336,35 +2350,34 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
   return found.path;
 }
 
-async function prepareModloaderProfile(instance, sharedMcRoot, javaPath, instanceId) {
+async function prepareModloaderProfile(instance, catalogVersion, sharedMcRoot, javaPath, instanceId) {
   if (!instance.loader || instance.loader === 'vanilla') return null;
 
   try {
-    // Fabric & Quilt
+    // Use the canonical Minecraft version from Mojang's fetched manifest.
+    const mcVersion = publicVersion(catalogVersion);
     if (instance.loader === 'fabric' || instance.loader === 'quilt') {
-      let loaderVer = instance.loaderVersion;
-      if (!loaderVer || loaderVer === 'latest') {
-        const endpoint =
-          instance.loader === 'fabric'
-            ? `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(instance.mcVersion)}`
-            : `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(instance.mcVersion)}`;
-        const list = await fetchJson(endpoint);
-        if (!list || !Array.isArray(list) || !list.length) {
-          throw new Error(`Aucun loader ${instance.loader} disponible pour Minecraft ${instance.mcVersion}.`);
-        }
-        loaderVer = list[0].loader.version;
+      const isFabric = instance.loader === 'fabric';
+      const origin = isFabric ? 'https://meta.fabricmc.net' : 'https://meta.quiltmc.org';
+      const api = isFabric ? 'v2' : 'v3';
+      const endpoint = `${origin}/${api}/versions/loader/${encodeURIComponent(mcVersion)}`;
+      const allowedLoaders = await fetchJson(endpoint, { requiredOrigin: origin });
+      const requested = instance.loaderVersion;
+      const selected = Array.isArray(allowedLoaders) &&
+        (!requested || requested === 'latest'
+          ? allowedLoaders[0]
+          : allowedLoaders.find((entry) => entry?.loader?.version === requested));
+      if (!selected?.loader?.version) {
+        throw new Error(`Aucun loader ${instance.loader} disponible pour Minecraft ${mcVersion}.`);
       }
-
-      const customId = `${instance.loader}-loader-${loaderVer}-${instance.mcVersion}`;
+      const loaderVer = publicVersion(selected.loader.version);
+      const customId = `${instance.loader}-loader-${loaderVer}-${mcVersion}`;
       const customDir = path.join(sharedMcRoot, 'versions', customId);
       const customJsonPath = path.join(customDir, `${customId}.json`);
 
       fs.mkdirSync(customDir, { recursive: true });
-      const profileUrl =
-        instance.loader === 'fabric'
-          ? `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(instance.mcVersion)}/${encodeURIComponent(loaderVer)}/profile/json`
-          : `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(instance.mcVersion)}/${encodeURIComponent(loaderVer)}/profile/json`;
-      const profileJson = await fetchJson(profileUrl);
+      const profileUrl = `${endpoint}/${encodeURIComponent(loaderVer)}/profile/json`;
+      const profileJson = await fetchJson(profileUrl, { requiredOrigin: origin });
       profileJson.id = customId;
       fs.writeFileSync(customJsonPath, JSON.stringify(profileJson, null, 2), 'utf8');
       return customId;
@@ -2373,9 +2386,7 @@ async function prepareModloaderProfile(instance, sharedMcRoot, javaPath, instanc
     // NeoForge & Forge via official headless installer (--installClient)
     if (instance.loader === 'neoforge' || instance.loader === 'forge') {
       const profilesPath = path.join(sharedMcRoot, 'launcher_profiles.json');
-      if (!fs.existsSync(profilesPath)) {
-        fs.writeFileSync(profilesPath, JSON.stringify({ profiles: {} }, null, 2), 'utf8');
-      }
+      writeJsonSync(profilesPath, { profiles: {} }, { createOnly: true });
 
       let loaderVer = instance.loaderVersion;
       let installerUrl = '';
@@ -2397,6 +2408,7 @@ async function prepareModloaderProfile(instance, sharedMcRoot, javaPath, instanc
         if (!loaderVer) {
           throw new Error(`Aucune version NeoForge disponible pour Minecraft ${instance.mcVersion}.`);
         }
+        loaderVer = publicVersion(loaderVer);
         expectedCustomId = `neoforge-${loaderVer}`;
         installerUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${loaderVer}/neoforge-${loaderVer}-installer.jar`;
       } else {
@@ -2410,7 +2422,8 @@ async function prepareModloaderProfile(instance, sharedMcRoot, javaPath, instanc
         if (!loaderVer) {
           throw new Error(`Aucune version Forge disponible pour Minecraft ${instance.mcVersion}.`);
         }
-        const fullForgeVer = `${instance.mcVersion}-${loaderVer}`;
+        loaderVer = publicVersion(loaderVer);
+        const fullForgeVer = `${mcVersion}-${loaderVer}`;
         expectedCustomId = `${instance.mcVersion}-forge-${loaderVer}`;
         installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${fullForgeVer}/forge-${fullForgeVer}-installer.jar`;
       }
@@ -2420,41 +2433,46 @@ async function prepareModloaderProfile(instance, sharedMcRoot, javaPath, instanc
         return expectedCustomId;
       }
 
-      const installerJar = path.join(getBaseDataDir(), `installer-${expectedCustomId}.jar`);
-      sendToRenderer('game:log', {
-        instanceId,
-        level: 'info',
-        text: `[LuminaMC] Téléchargement de l’installateur ${instance.loader.toUpperCase()} (${loaderVer})...`,
-      });
-      await downloadFile(installerUrl, installerJar);
-
-      sendToRenderer('game:state', {
-        instanceId,
-        status: 'installing',
-        message: `Étape 3/5 : Installation du profil ${instance.loader.toUpperCase()} (${loaderVer})...`,
-      });
-
-      await new Promise((resolve, reject) => {
-        const proc = spawn(javaPath || 'java', ['-jar', installerJar, '--installClient', sharedMcRoot], {
-          cwd: sharedMcRoot,
+      const installerDir = fs.mkdtempSync(path.join(getBaseDataDir(), '.lumina-installer-'));
+      try {
+        const installerJar = path.join(installerDir, 'installer.jar');
+        sendToRenderer('game:log', {
+          instanceId,
+          level: 'info',
+          text: `[LuminaMC] Téléchargement de l’installateur ${instance.loader.toUpperCase()} (${loaderVer})...`,
         });
-        proc.stdout.on('data', (d) =>
-          sendToRenderer('game:log', { instanceId, level: 'debug', text: d.toString().trim() })
-        );
-        proc.stderr.on('data', (d) =>
-          sendToRenderer('game:log', { instanceId, level: 'warn', text: d.toString().trim() })
-        );
-        proc.on('close', (code) => {
-          try {
-            fs.unlinkSync(installerJar);
-          } catch {}
-          if (code === 0) resolve();
-          else reject(new Error(`L’installateur ${instance.loader} s’est terminé avec le code ${code}`));
-        });
-        proc.on('error', reject);
-      });
+        const installerOrigin = instance.loader === 'neoforge'
+          ? 'https://maven.neoforged.net'
+          : 'https://maven.minecraftforge.net';
+        await downloadFile(installerUrl, installerJar, undefined, installerOrigin);
 
-      return expectedCustomId;
+        sendToRenderer('game:state', {
+          instanceId,
+          status: 'installing',
+          message: `Étape 3/5 : Installation du profil ${instance.loader.toUpperCase()} (${loaderVer})...`,
+        });
+
+        await new Promise((resolve, reject) => {
+          const proc = spawn(javaPath || 'java', ['-jar', installerJar, '--installClient', sharedMcRoot], {
+            cwd: sharedMcRoot,
+          });
+          proc.stdout.on('data', (d) =>
+            sendToRenderer('game:log', { instanceId, level: 'debug', text: d.toString().trim() })
+          );
+          proc.stderr.on('data', (d) =>
+            sendToRenderer('game:log', { instanceId, level: 'warn', text: d.toString().trim() })
+          );
+          proc.on('close', (code) => {
+            if (code === 0) resolve();
+            else reject(new Error(`L’installateur ${instance.loader} s’est terminé avec le code ${code}`));
+          });
+          proc.on('error', reject);
+        });
+
+        return expectedCustomId;
+      } finally {
+        fs.rmSync(installerDir, { recursive: true, force: true });
+      }
     }
   } catch (loaderErr) {
     // Graceful fallback to Vanilla if user picked a loader on a version that doesn't support it (e.g. MC 1.0 or brand new snapshot)
@@ -2466,13 +2484,11 @@ async function prepareModloaderProfile(instance, sharedMcRoot, javaPath, instanc
     instance.loader = 'vanilla';
     instance.loaderVersion = '';
     const instMetaPath = path.join(getInstancesDir(), instanceId, 'instance.json');
-    if (fs.existsSync(instMetaPath)) {
-      try {
-        const cur = JSON.parse(fs.readFileSync(instMetaPath, 'utf8'));
-        cur.loader = 'vanilla';
-        cur.loaderVersion = '';
-        fs.writeFileSync(instMetaPath, JSON.stringify(cur, null, 2), 'utf8');
-      } catch {}
+    try {
+      const cur = JSON.parse(fs.readFileSync(instMetaPath, 'utf8'));
+      writeJsonSync(instMetaPath, { ...cur, loader: 'vanilla', loaderVersion: '' });
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
     }
     return null;
   }
@@ -2562,7 +2578,7 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
         status: 'installing',
         message: `Étape 3/5 : Configuration du loader ${instance.loader.toUpperCase()}...`,
       });
-      customVersionId = await prepareModloaderProfile(instance, sharedMcRoot, javaPath, instanceId);
+      customVersionId = await prepareModloaderProfile(instance, verEntry.id, sharedMcRoot, javaPath, instanceId);
       if (customVersionId) {
         const customJsonPath = path.join(sharedMcRoot, 'versions', customVersionId, `${customVersionId}.json`);
         if (fs.existsSync(customJsonPath)) {
@@ -2705,7 +2721,7 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
     freshMeta.installedSignature = getInstanceSignature(freshMeta);
     freshMeta.customVersionId = customVersionId;
     freshMeta.installedAt = new Date().toISOString();
-    fs.writeFileSync(metaPath, JSON.stringify(freshMeta, null, 2), 'utf8');
+    writeJsonSync(metaPath, freshMeta);
 
     sendToRenderer('game:log', {
       instanceId,
@@ -3051,8 +3067,8 @@ ipcMain.handle('game:launch', async (_e, instanceId) => {
   const finalSpawnArgs = [...jvmArgs, mainClass, ...gameArgs];
 
   // Update lastPlayed
-  instance.lastPlayed = new Date().toISOString();
-  fs.writeFileSync(metaPath, JSON.stringify(instance, null, 2), 'utf8');
+  const currentMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+  writeJsonSync(metaPath, { ...currentMeta, lastPlayed: new Date().toISOString() });
 
   const startTime = Date.now();
 
