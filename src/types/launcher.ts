@@ -46,6 +46,7 @@ export interface MinecraftInstance {
   isInstalled?: boolean;
   installed?: boolean;
   installedAt?: string;
+  restoredAt?: string;
   counts?: InstanceCounts;
   installedMeta?: Record<string, InstalledItemMeta>;
 }
@@ -71,6 +72,8 @@ export interface WardrobeSkin {
 }
 
 export interface LauncherSettings {
+  language?: 'fr' | 'en';
+  interfaceStyle?: 'classic' | 'refined';
   minRamMb: number;
   maxRamMb: number;
   width: number;
@@ -83,6 +86,8 @@ export interface LauncherSettings {
   concurrentDownloads: number;
   themeAccent: 'indigo' | 'cyan' | 'emerald' | 'rose' | 'violet';
   glassBlur: number;
+  animationsEnabled?: boolean;
+  animationStyle?: 'glass' | 'fade' | 'rise' | 'slide' | 'scale' | 'soft' | 'spring' | 'drift' | 'reveal' | 'swift';
   backgroundStyle: 'aurora' | 'midnight' | 'nebula';
   dataPath?: string;
 }

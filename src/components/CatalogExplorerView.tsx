@@ -1,3 +1,4 @@
+import { localizeAppMessage, tr } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import {
   Box,
@@ -34,8 +35,8 @@ interface CatalogExplorerViewProps {
 const CATEGORIES: { id: ContentCategory; label: string; icon: any; desc: string }[] = [
   { id: 'mod', label: 'Mods', icon: Box, desc: 'Mods Gameplay, Optimisation, Tech & Magie (.jar)' },
   { id: 'shader', label: 'Shaders', icon: Sparkles, desc: 'Packs de Shaders Iris & OptiFine (.zip)' },
-  { id: 'resourcepack', label: 'Packs de Textures', icon: Palette, desc: 'Resource Packs HD, PBR, GUI & Sons (.zip)' },
-  { id: 'datapack', label: 'Datapacks', icon: Layers, desc: 'Génération de monde, structures & mécaniques (.zip)' },
+  { id: 'resourcepack', label: 'Packs de ressources', icon: Palette, desc: 'Resource Packs HD, PBR, GUI & Sons (.zip)' },
+  { id: 'datapack', label: 'Packs de données', icon: Layers, desc: 'Génération de monde, structures & mécaniques (.zip)' },
   { id: 'modpack', label: 'Modpacks', icon: Package, desc: 'Modpacks complets prêts à jouer (crée une instance)' },
 ];
 
@@ -189,7 +190,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
                   onClick={() => setCategory(cat.id)}
                 >
                   <IconComp size={14} />
-                  {cat.label}
+                  {tr(cat.label)}
                 </button>
               );
             })}
@@ -199,9 +200,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
         {/* Target Instance Selector */}
         {category !== 'modpack' && instances.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>
-              Installer dans :
-            </span>
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>{tr("Installer dans :")}</span>
             <select
               className="glass-select"
               style={{ width: 'auto', minWidth: 220, padding: '7px 12px', fontSize: 13 }}
@@ -228,9 +227,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
           <input
             className="glass-input"
             style={{ paddingLeft: 40, height: 42 }}
-            placeholder={`Rechercher des ${CATEGORIES.find((c) => c.id === category)?.label.toLowerCase()} sur ${
-              provider === 'modrinth' ? 'Modrinth' : 'CurseForge'
-            }...`}
+            placeholder={tr("Rechercher des {0} sur {1}...", tr(CATEGORIES.find((c) => c.id === category)?.label ?? '').toLowerCase(), provider === 'modrinth' ? 'Modrinth' : 'CurseForge')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -242,7 +239,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
             className={`btn ${filterByInstanceVersion ? 'btn-primary' : 'btn-glass'}`}
             style={{ height: 42 }}
             onClick={() => setFilterByInstanceVersion(!filterByInstanceVersion)}
-            title="Filtrer automatiquement selon la version Minecraft et le Modloader de l'instance cible"
+            title={tr("Filtrer automatiquement selon la version Minecraft et le Modloader de l'instance cible")}
           >
             <Filter size={14} />
             Compatible {targetInstance.mcVersion}{' '}
@@ -258,10 +255,10 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
           value={sort}
           onChange={(e) => setSort(e.target.value as any)}
         >
-          <option value="downloads">Trier : Téléchargements</option>
-          <option value="relevance">Trier : Pertinence</option>
-          <option value="updated">Trier : Mis à jour</option>
-          <option value="newest">Trier : Plus récents</option>
+          <option value="downloads">{tr("Trier : Téléchargements")}</option>
+          <option value="relevance">{tr("Trier : Pertinence")}</option>
+          <option value="updated">{tr("Trier : Mis à jour")}</option>
+          <option value="newest">{tr("Trier : Plus récents")}</option>
         </select>
 
         <button className="btn btn-glass" style={{ height: 42, padding: '0 14px' }} onClick={performSearch}>
@@ -296,7 +293,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
             fontSize: 13,
           }}
         >
-          {errorMsg}
+          {localizeAppMessage(errorMsg)}
         </div>
       )}
 
@@ -304,15 +301,11 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, color: 'var(--text-secondary)' }}>
         <span>
           {loading
-            ? 'Recherche en cours...'
-            : `${totalHits.toLocaleString()} résultats disponibles pour ${
-                CATEGORIES.find((c) => c.id === category)?.label
-              }`}
+            ? tr("Recherche en cours...")
+            : tr("{0} résultats disponibles pour {1}", totalHits.toLocaleString(), tr(CATEGORIES.find((c) => c.id === category)?.label ?? ''))}
         </span>
         {category === 'modpack' && (
-          <span style={{ color: 'var(--accent-secondary)' }}>
-            Astuce : Installer un Modpack crée automatiquement une nouvelle instance dédiée.
-          </span>
+          <span style={{ color: 'var(--accent-secondary)' }}>{tr("Astuce : Installer un Modpack crée automatiquement une nouvelle instance dédiée.")}</span>
         )}
       </div>
 
@@ -399,13 +392,12 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
                         className="btn btn-glass"
                         style={{ padding: 5, borderRadius: 7 }}
                         onClick={() => launcherBridge.openExternal(item.websiteUrl)}
-                        title="Voir la page officielle"
+                        title={tr("Voir la page officielle")}
                       >
                         <ExternalLink size={12} />
                       </button>
                     </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 6 }}>
-                      par <span style={{ color: 'var(--text-secondary)' }}>{item.author}</span>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 6 }}>{tr("par") + " "}<span style={{ color: 'var(--text-secondary)' }}>{item.author}</span>
                     </div>
                     <p
                       style={{
@@ -427,7 +419,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
                 {isDownloading && (
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--accent-secondary)', marginBottom: 4 }}>
-                      <span>{prog.message || 'Téléchargement...'}</span>
+                      <span>{localizeAppMessage(prog.message || 'Téléchargement...')}</span>
                       <span className="mono">{prog.percent}%</span>
                     </div>
                     <div className="progress-track">
@@ -480,16 +472,13 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
                       `${prog.percent}%`
                     ) : isInstalled ? (
                       <>
-                        <Check size={14} /> Installé
-                      </>
+                        <Check size={14} />{" " + tr("Installé")}</>
                     ) : category === 'modpack' ? (
                       <>
-                        <Download size={14} /> Créer Instance
-                      </>
+                        <Download size={14} />{" " + tr("Créer Instance")}</>
                     ) : (
                       <>
-                        <Download size={14} /> Installer
-                      </>
+                        <Download size={14} />{" " + tr("Installer")}</>
                     )}
                   </button>
                 </div>

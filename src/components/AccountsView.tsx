@@ -1,3 +1,4 @@
+import { localizeAppMessage, tr } from '../i18n';
 import React, { useState } from 'react';
 import { Check, KeyRound, Plus, ShieldCheck, Trash2, UserCheck, UserPlus } from 'lucide-react';
 import { Account } from '../types/launcher';
@@ -91,18 +92,11 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                 <ShieldCheck size={20} color="#38bdf8" />
               </div>
               <div>
-                <h3 className="heading-font" style={{ fontSize: 16.5, fontWeight: 700 }}>
-                  Compte Microsoft Officiel
-                </h3>
-                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Xbox Live • serveurs officiels • synchronisation Skin
-                </span>
+                <h3 className="heading-font" style={{ fontSize: 16.5, fontWeight: 700 }}>{tr("Compte Microsoft Officiel")}</h3>
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{tr("Xbox Live • serveurs officiels • synchronisation Skin")}</span>
               </div>
             </div>
-            <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Connectez votre compte Microsoft via la fenêtre sécurisée OAuth2 officielle pour jouer sur tous les serveurs
-              premium et synchroniser votre profil Minecraft Java Edition.
-            </p>
+            <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>{tr("Connectez votre compte Microsoft via la fenêtre sécurisée OAuth2 officielle pour jouer sur tous les serveurs premium et synchroniser votre profil Minecraft Java Edition.")}</p>
           </div>
 
           <button
@@ -112,7 +106,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             onClick={handleMicrosoftLogin}
           >
             <KeyRound size={15} />
-            {loadingMs ? 'Ouverture de Microsoft OAuth...' : 'Se connecter avec Microsoft'}
+            {loadingMs ? tr("Ouverture de Microsoft OAuth...") : tr("Se connecter avec Microsoft")}
           </button>
         </div>
 
@@ -143,31 +137,23 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                 <UserPlus size={20} color="var(--accent-primary)" />
               </div>
               <div>
-                <h3 className="heading-font" style={{ fontSize: 16.5, fontWeight: 700 }}>
-                  Compte Hors-Ligne (Pseudo libre)
-                </h3>
-                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Solo, LAN & serveurs acceptant le mode hors-ligne
-                </span>
+                <h3 className="heading-font" style={{ fontSize: 16.5, fontWeight: 700 }}>{tr("Compte Hors-Ligne (Pseudo libre)")}</h3>
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{tr("Solo, LAN & serveurs acceptant le mode hors-ligne")}</span>
               </div>
             </div>
-            <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Créez instantanément un profil local avec le pseudo de votre choix. Si le pseudo existe sur Mojang, son
-              skin est récupéré automatiquement.
-            </p>
+            <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>{tr("Créez instantanément un profil local avec le pseudo de votre choix. Si le pseudo existe sur Mojang, son skin est récupéré automatiquement.")}</p>
           </div>
 
           <form onSubmit={handleOfflineLogin} style={{ display: 'flex', gap: 10 }}>
             <input
               className="glass-input"
-              placeholder="Pseudo (ex: AetherPlayer)"
+              placeholder={tr("Pseudo (ex: AetherPlayer)")}
               maxLength={16}
               value={offlineUsername}
               onChange={(e) => setOfflineUsername(e.target.value)}
             />
             <button type="submit" className="btn btn-glass" disabled={loadingOffline || !offlineUsername.trim()}>
-              <Plus size={15} /> Ajouter
-            </button>
+              <Plus size={15} />{" " + tr("Ajouter")}</button>
           </form>
         </div>
       </div>
@@ -183,14 +169,13 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             fontSize: 13,
           }}
         >
-          {errorMsg}
+          {localizeAppMessage(errorMsg)}
         </div>
       )}
 
       {/* Accounts List */}
       <div className="glass-card" style={{ padding: 22 }}>
-        <h3 className="heading-font" style={{ fontSize: 16.5, fontWeight: 700, marginBottom: 14 }}>
-          Comptes Enregistrés ({accounts.length})
+        <h3 className="heading-font" style={{ fontSize: 16.5, fontWeight: 700, marginBottom: 14 }}>{tr("Comptes Enregistrés (")}{accounts.length})
         </h3>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -235,7 +220,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                           color: acc.type === 'microsoft' ? '#38bdf8' : 'var(--text-secondary)',
                         }}
                       >
-                        {acc.type === 'microsoft' ? 'Microsoft Officiel' : 'Hors-Ligne'}
+                        {acc.type === 'microsoft' ? tr("Microsoft Officiel") : tr("Hors-Ligne")}
                       </span>
                       {isActive && (
                         <span
@@ -246,12 +231,10 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                             color: '#34d399',
                           }}
                         >
-                          <Check size={11} /> Compte Actif
-                        </span>
+                          <Check size={11} />{" " + tr("Compte Actif")}</span>
                       )}
                     </div>
-                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 3 }}>
-                      UUID : {acc.uuid}
+                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 3 }}>{tr("UUID :") + " "}{acc.uuid}
                     </div>
                   </div>
                 </div>
@@ -259,15 +242,14 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   {!isActive && (
                     <button className="btn btn-primary" onClick={() => handleSetActive(acc.id)}>
-                      <UserCheck size={14} /> Utiliser ce compte
-                    </button>
+                      <UserCheck size={14} />{" " + tr("Utiliser ce compte")}</button>
                   )}
                   {accounts.length > 1 && (
                     <button
                       className="btn btn-danger"
                       style={{ padding: '8px 10px' }}
                       onClick={() => handleRemove(acc.id)}
-                      title="Supprimer ce compte"
+                      title={tr("Supprimer ce compte")}
                     >
                       <Trash2 size={14} />
                     </button>

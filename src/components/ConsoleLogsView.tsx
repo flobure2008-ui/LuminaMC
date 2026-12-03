@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Search, Terminal, Trash2 } from 'lucide-react';
 import { GameLogEntry, MinecraftInstance } from '../types/launcher';
@@ -72,7 +73,7 @@ export const ConsoleLogsView: React.FC<ConsoleLogsViewProps> = ({ logs, instance
             <input
               className="glass-input"
               style={{ paddingLeft: 32, paddingBlock: 7 }}
-              placeholder="Rechercher dans les logs..."
+              placeholder={tr("Rechercher dans les logs...")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -84,7 +85,7 @@ export const ConsoleLogsView: React.FC<ConsoleLogsViewProps> = ({ logs, instance
             value={filterInstance}
             onChange={(e) => setFilterInstance(e.target.value)}
           >
-            <option value="all">Toutes les instances</option>
+            <option value="all">{tr("Toutes les instances")}</option>
             {instances.map((i) => (
               <option key={i.id} value={i.id}>
                 {i.name}
@@ -101,11 +102,10 @@ export const ConsoleLogsView: React.FC<ConsoleLogsViewProps> = ({ logs, instance
             Auto-scroll
           </button>
           <button className="btn btn-glass" onClick={handleCopy}>
-            <Copy size={14} /> {copied ? 'Copié !' : 'Copier'}
+            <Copy size={14} /> {copied ? tr("Copié !") : tr("Copier")}
           </button>
           <button className="btn btn-danger" onClick={onClearLogs}>
-            <Trash2 size={14} /> Vider
-          </button>
+            <Trash2 size={14} />{" " + tr("Vider")}</button>
         </div>
       </div>
 
@@ -124,9 +124,7 @@ export const ConsoleLogsView: React.FC<ConsoleLogsViewProps> = ({ logs, instance
         }}
       >
         {filteredLogs.length === 0 ? (
-          <div style={{ color: 'var(--text-muted)', textAlign: 'center', paddingTop: 120 }}>
-            [LuminaMC Console] Prêt. Lancez une instance pour afficher les logs JVM et Minecraft en temps réel.
-          </div>
+          <div style={{ color: 'var(--text-muted)', textAlign: 'center', paddingTop: 120 }}>{tr("[LuminaMC Console] Prêt. Lancez une instance pour afficher les logs JVM et Minecraft en temps réel.")}</div>
         ) : (
           filteredLogs.map((log) => (
             <div key={log.id} style={{ display: 'flex', gap: 10, wordBreak: 'break-word', marginBottom: 3 }}>

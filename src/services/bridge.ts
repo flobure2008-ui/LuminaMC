@@ -29,6 +29,11 @@ const DEFAULT_ALEX_SKIN =
 
 export const isElectron = () => Boolean(window.luminaAPI);
 
+const browserInterfaceStyle = (): LauncherSettings['interfaceStyle'] => {
+  try { return localStorage.getItem('luminamc-interface-style') === 'refined' ? 'refined' : 'classic'; }
+  catch { return 'classic'; }
+};
+
 // Browser fallback state when previewed outside Electron
 const browserState: {
   settings: LauncherSettings;
@@ -38,6 +43,8 @@ const browserState: {
   instances: MinecraftInstance[];
 } = {
   settings: {
+    interfaceStyle: browserInterfaceStyle(),
+    animationStyle: (() => { try { const value = localStorage.getItem('luminamc-animation-style'); return (['glass', 'fade', 'rise', 'slide', 'scale', 'soft', 'spring', 'drift', 'reveal', 'swift'] as const).find((style) => style === value) || 'rise'; } catch { return 'rise'; } })(),
     minRamMb: 2048,
     maxRamMb: 4096,
     width: 1280,
@@ -182,6 +189,12 @@ export const launcherBridge = {
 
   saveSettings: async (settings: Partial<LauncherSettings>): Promise<LauncherSettings> => {
     if (window.luminaAPI) return await window.luminaAPI.saveSettings(settings);
+    if (settings.interfaceStyle) {
+      try { localStorage.setItem('luminamc-interface-style', settings.interfaceStyle); } catch { /* Preview storage can be unavailable. */ }
+    }
+    if (settings.animationStyle) {
+      try { localStorage.setItem('luminamc-animation-style', settings.animationStyle); } catch { /* Preview storage can be unavailable. */ }
+    }
     browserState.settings = { ...browserState.settings, ...settings };
     return browserState.settings;
   },
@@ -191,10 +204,11 @@ export const launcherBridge = {
     return { status: 'unsupported', currentVersion: '1.0.0', latestVersion: null, releaseUrl: null };
   },
 
-  downloadUpdate: async (): Promise<{ canceled: boolean; filePath?: string }> => {
+  downloadUpdate: async (version: string): Promise<{ canceled: boolean; filePath?: string; refreshRequired?: boolean }> => {
     if (!window.luminaAPI) throw new Error('Disponible dans l’application de bureau.');
-    return window.luminaAPI.downloadUpdate();
+    return window.luminaAPI.downloadUpdate(version);
   },
+  cancelUpdateDownload: () => window.luminaAPI?.cancelUpdateDownload(),
   showDownloadedUpdate: () => window.luminaAPI?.showDownloadedUpdate(),
   onUpdateDownloadProgress: (callback: (data: { percent: number | null }) => void) =>
     window.luminaAPI?.onUpdateDownloadProgress(callback) || (() => {}),
@@ -328,6 +342,15 @@ export const launcherBridge = {
     if (window.luminaAPI) return await window.luminaAPI.deleteInstance(instanceId);
     browserState.instances = browserState.instances.filter((i) => i.id !== instanceId);
     return browserState.instances;
+  },
+
+  backupInstance: async (instanceId: string): Promise<{ canceled: boolean; path?: string }> => {
+    if (!window.luminaAPI) throw new Error('La sauvegarde est disponible dans l’application de bureau.');
+    return window.luminaAPI.backupInstance(instanceId);
+  },
+  restoreInstanceBackup: async (): Promise<{ canceled: boolean; instanceId?: string; instances?: MinecraftInstance[] }> => {
+    if (!window.luminaAPI) throw new Error('La restauration est disponible dans l’application de bureau.');
+    return window.luminaAPI.restoreInstanceBackup();
   },
 
   duplicateInstance: async (instanceId: string): Promise<MinecraftInstance[]> => {
@@ -474,6 +497,7 @@ export const launcherBridge = {
   },
 
   // Separate Instance Installation vs Launch
+  cancelInstanceInstall: (instanceId: string) => window.luminaAPI?.cancelInstanceInstall(instanceId),
   installInstance: async (
     instanceId: string
   ): Promise<{ instanceId: string; instances: MinecraftInstance[] }> => {

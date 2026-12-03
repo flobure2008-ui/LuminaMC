@@ -1,3 +1,4 @@
+import { localizeAppMessage, tr } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
@@ -33,12 +34,15 @@ import {
   MinecraftInstance,
   ModLoader,
 } from '../types/launcher';
+import { RepairInstanceControl } from './RepairInstanceControl';
 import { launcherBridge } from '../services/bridge';
 
 interface InstanceDetailViewProps {
   instance: MinecraftInstance;
   isRunning: boolean;
   isInstalling: boolean;
+  gameMessage?: string;
+  gamePercent?: number;
   onBack: () => void;
   onInstall: (instanceId: string) => void;
   onLaunch: (instanceId: string) => void;
@@ -53,6 +57,8 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
   instance,
   isRunning,
   isInstalling,
+  gameMessage,
+  gamePercent,
   onBack,
   onInstall,
   onLaunch,
@@ -60,6 +66,8 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
   onInstancesUpdated,
   onOpenExplorerFor,
 }) => {
+  const [backupMessage, setBackupMessage] = useState('');
+  const [backingUp, setBackingUp] = useState(false);
   const [activeTab, setActiveTab] = useState<DetailTab>('mods');
   const [content, setContent] = useState<InstanceContentData>({
     mods: [],
@@ -187,8 +195,21 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
     onBack();
   };
 
+  const handleBackup = async () => {
+    setBackingUp(true);
+    setBackupMessage('');
+    try {
+      const result = await launcherBridge.backupInstance(instance.id);
+      if (!result.canceled) setBackupMessage(`Sauvegarde créée : ${result.path}`);
+    } catch (error) {
+      setBackupMessage(error instanceof Error ? error.message : 'La sauvegarde a échoué.');
+    } finally {
+      setBackingUp(false);
+    }
+  };
+
   const handleDeleteInstance = async () => {
-    if (window.confirm(`Supprimer définitivement l’instance "${instance.name}" et tous ses fichiers ?`)) {
+    if (window.confirm(tr("Supprimer définitivement l’instance \"{0}\" et tous ses fichiers ?", instance.name))) {
       const updated = await launcherBridge.deleteInstance(instance.id);
       onInstancesUpdated(updated);
       onBack();
@@ -197,8 +218,8 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
 
   const formatSize = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} Mo`;
+    if (bytes < 1024 * 1024) return tr("{0} Ko", (bytes / 1024).toFixed(1));
+    return tr("{0} Mo", (bytes / (1024 * 1024)).toFixed(2));
   };
 
   const renderContentList = (
@@ -225,7 +246,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             <input
               className="glass-input"
               style={{ paddingLeft: 36 }}
-              placeholder={`Filtrer dans ${folderType} (${items.length})...`}
+              placeholder={tr("Filtrer dans {0} ({1})...", folderType, items.length)}
               value={filterQuery}
               onChange={(e) => setFilterQuery(e.target.value)}
             />
@@ -236,19 +257,17 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               className="btn btn-primary"
               onClick={() => onOpenExplorerFor(instance.id, categoryForExplorer)}
             >
-              <Compass size={15} /> Ajouter depuis Modrinth / CurseForge
-            </button>
+              <Compass size={15} />{" " + tr("Ajouter depuis Modrinth / CurseForge")}</button>
             <button className="btn btn-glass" onClick={() => handleImportLocal(folderType)}>
-              <Upload size={15} /> Importer fichier local
-            </button>
+              <Upload size={15} />{" " + tr("Importer fichier local")}</button>
             <button
               className="btn btn-glass"
               onClick={() => launcherBridge.openInstanceFolder(instance.id, folderType)}
-              title="Ouvrir le dossier dans l'Explorateur Windows"
+              title={tr("Ouvrir le dossier dans l'Explorateur Windows")}
             >
               <FolderOpen size={15} />
             </button>
-            <button className="btn btn-glass" onClick={refreshContent} title="Actualiser">
+            <button className="btn btn-glass" onClick={refreshContent} title={tr("Actualiser")}>
               <RefreshCw size={15} />
             </button>
           </div>
@@ -269,8 +288,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           >
             <Package size={36} color="var(--text-muted)" />
             <div style={{ fontWeight: 600, fontSize: 15 }}>{emptyLabel}</div>
-            <p style={{ color: 'var(--text-secondary)', fontSize: 13, maxWidth: 420 }}>
-              Vous pouvez télécharger du contenu en 1 clic depuis Modrinth ou CurseForge, ou importer vos propres fichiers{' '}
+            <p style={{ color: 'var(--text-secondary)', fontSize: 13, maxWidth: 420 }}>{tr("Vous pouvez télécharger du contenu en 1 clic depuis Modrinth ou CurseForge, ou importer vos propres fichiers")}{' '}
               <code className="mono">{folderType === 'mods' ? '.jar' : '.zip'}</code>.
             </p>
             <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
@@ -278,11 +296,9 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                 className="btn btn-primary"
                 onClick={() => onOpenExplorerFor(instance.id, categoryForExplorer)}
               >
-                <Compass size={15} /> Parcourir Modrinth & CurseForge
-              </button>
+                <Compass size={15} />{" " + tr("Parcourir Modrinth & CurseForge")}</button>
               <button className="btn btn-glass" onClick={() => handleImportLocal(folderType)}>
-                <Upload size={15} /> Importer depuis le PC
-              </button>
+                <Upload size={15} />{" " + tr("Importer depuis le PC")}</button>
             </div>
           </div>
         ) : (
@@ -341,13 +357,11 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                         </span>
                       )}
                       {!item.enabled && (
-                        <span className="glass-pill" style={{ fontSize: 10, color: 'var(--warning)' }}>
-                          Désactivé
-                        </span>
+                        <span className="glass-pill" style={{ fontSize: 10, color: 'var(--warning)' }}>{tr("Désactivé")}</span>
                       )}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', gap: 10, marginTop: 2 }}>
-                      <span>Par {item.author}</span>
+                      <span>{tr("Par") + " "}{item.author}</span>
                       <span>•</span>
                       <span className="mono">{item.cleanFileName}</span>
                       <span>•</span>
@@ -360,7 +374,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                   <div
                     className={`glass-switch ${item.enabled ? 'checked' : ''}`}
                     onClick={() => handleToggleItem(folderType, item.fileName)}
-                    title={item.enabled ? 'Désactiver' : 'Activer'}
+                    title={item.enabled ? tr("Désactiver") : tr("Activer")}
                   >
                     <div className="glass-switch-thumb" />
                   </div>
@@ -368,7 +382,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                     className="btn btn-danger"
                     style={{ padding: '7px 10px' }}
                     onClick={() => handleDeleteItem(folderType, item.fileName)}
-                    title="Supprimer ce fichier"
+                    title={tr("Supprimer ce fichier")}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -430,8 +444,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                   className="glass-pill"
                   style={{ background: 'rgba(16, 185, 129, 0.2)', color: '#34d399', borderColor: 'rgba(16, 185, 129, 0.4)' }}
                 >
-                  <Check size={11} /> Prête à jouer
-                </span>
+                  <Check size={11} />{" " + tr("Prête à jouer")}</span>
               ) : (
                 <span
                   className="glass-pill"
@@ -442,12 +455,12 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                   ) : (
                     <Download size={11} />
                   )}{' '}
-                  {instance.playtimeMinutes > 0 ? 'À réinstaller' : 'À télécharger'}
+                  {instance.playtimeMinutes > 0 ? tr("À réinstaller") : tr("À télécharger")}
                 </span>
               )}
             </div>
             <p style={{ color: 'var(--text-secondary)', fontSize: 12.5, marginTop: 3 }}>
-              {instance.description || 'Instance personnalisée LuminaMC'}
+              {instance.description || tr("Instance personnalisée LuminaMC")}
             </p>
           </div>
         </div>
@@ -456,18 +469,17 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           <button
             className="btn btn-glass"
             onClick={() => launcherBridge.openInstanceFolder(instance.id)}
-            title="Ouvrir le dossier de l'instance"
+            title={tr("Ouvrir le dossier de l'instance")}
           >
-            <FolderOpen size={15} /> Dossier
-          </button>
+            <FolderOpen size={15} />{" " + tr("Dossier")}</button>
 
           {isRunning ? (
             <button className="btn btn-danger" style={{ padding: '11px 22px' }} onClick={() => onStop(instance.id)}>
-              <Square size={15} fill="currentColor" /> Arrêter
-            </button>
+              <Square size={15} fill="currentColor" />{" " + tr("Arrêter")}</button>
           ) : isInstalling ? (
-            <button className="btn btn-primary" style={{ padding: '11px 22px' }} disabled>
-              <RefreshCw size={15} /> Téléchargement...
+            <button className="btn btn-glass" style={{ padding: '11px 22px' }}
+              onClick={() => void launcherBridge.cancelInstanceInstall(instance.id)}>
+              <Square size={15} />{' ' + tr('Annuler l’installation')}
             </button>
           ) : !instance.isInstalled ? (
             <button
@@ -476,28 +488,36 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               onClick={() => onInstall(instance.id)}
             >
               <Download size={16} />
-              {instance.playtimeMinutes > 0 ? 'Réinstaller l’instance' : 'Télécharger l’instance'}
+              {instance.playtimeMinutes > 0 ? tr("Réinstaller l’instance") : tr("Télécharger l’instance")}
             </button>
           ) : (
             <>
               <button
                 className="btn btn-glass"
                 onClick={() => onInstall(instance.id)}
-                title="Vérifier ou re-télécharger les fichiers de l'instance"
+                title={tr("Relancer l’installation des fichiers manquants")}
               >
-                <Download size={14} /> Vérifier fichiers
-              </button>
+                <Download size={14} />{" " + tr("Retélécharger les fichiers manquants")}</button>
               <button
                 className="btn-launch"
                 style={{ padding: '10px 22px', fontSize: 14 }}
                 onClick={() => onLaunch(instance.id)}
               >
-                <Play size={16} fill="currentColor" /> Lancer le jeu
-              </button>
+                <Play size={16} fill="currentColor" />{" " + tr("Lancer le jeu")}</button>
             </>
           )}
         </div>
       </div>
+
+      {(isInstalling || gameMessage) && (
+        <div className="glass-card" style={{ padding: '10px 14px' }}>
+          <p role="status">{gameMessage ? localizeAppMessage(gameMessage) : tr('Téléchargement...')}</p>
+          {isInstalling && (
+            <progress aria-label={tr('Progression de l’installation')} max={100}
+              value={gamePercent ?? undefined} style={{ width: '100%', accentColor: 'var(--accent-primary)' }} />
+          )}
+        </div>
+      )}
 
       {/* Sub-navigation Tabs */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
@@ -518,70 +538,65 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             className={`segmented-tab ${activeTab === 'resourcepacks' ? 'active' : ''}`}
             onClick={() => setActiveTab('resourcepacks')}
           >
-            <Palette size={14} /> Resource Packs ({content.resourcepacks.length})
+            <Palette size={14} />{" " + tr("Packs de ressources (")}{content.resourcepacks.length})
           </button>
           <button
             className={`segmented-tab ${activeTab === 'datapacks' ? 'active' : ''}`}
             onClick={() => setActiveTab('datapacks')}
           >
-            <Layers size={14} /> Datapacks ({content.datapacks.length})
+            <Layers size={14} />{" " + tr("Packs de données (")}{content.datapacks.length})
           </button>
           <button
             className={`segmented-tab ${activeTab === 'worlds' ? 'active' : ''}`}
             onClick={() => setActiveTab('worlds')}
           >
-            <Globe size={14} /> Mondes ({content.worlds.length})
+            <Globe size={14} />{" " + tr("Mondes (")}{content.worlds.length})
           </button>
           <button
             className={`segmented-tab ${activeTab === 'screenshots' ? 'active' : ''}`}
             onClick={() => setActiveTab('screenshots')}
           >
-            <ImageIcon size={14} /> Captures ({content.screenshots.length})
+            <ImageIcon size={14} />{" " + tr("Captures (")}{content.screenshots.length})
           </button>
           <button
             className={`segmented-tab ${activeTab === 'settings' ? 'active' : ''}`}
             onClick={() => setActiveTab('settings')}
           >
-            <Settings size={14} /> Réglages Instance
-          </button>
+            <Settings size={14} />{" " + tr("Réglages Instance")}</button>
         </div>
       </div>
 
       {/* Tab Content */}
       {activeTab === 'mods' &&
-        renderContentList('mods', content.mods, 'mod', 'Aucun mod installé dans cette instance')}
+        renderContentList('mods', content.mods, 'mod', tr("Aucun mod installé dans cette instance"))}
 
       {activeTab === 'shaderpacks' &&
-        renderContentList('shaderpacks', content.shaderpacks, 'shader', 'Aucun pack de shaders installé')}
+        renderContentList('shaderpacks', content.shaderpacks, 'shader', tr("Aucun pack de shaders installé"))}
 
       {activeTab === 'resourcepacks' &&
         renderContentList(
           'resourcepacks',
           content.resourcepacks,
           'resourcepack',
-          'Aucun pack de textures (Resource Pack) installé'
+          tr("Aucun pack de textures (Resource Pack) installé")
         )}
 
       {activeTab === 'datapacks' &&
-        renderContentList('datapacks', content.datapacks, 'datapack', 'Aucun Datapack installé')}
+        renderContentList('datapacks', content.datapacks, 'datapack', tr("Aucun Datapack installé"))}
 
       {activeTab === 'worlds' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-              Mondes sauvegardés dans <code className="mono">saves/</code>
+            <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{tr("Mondes sauvegardés dans") + " "}<code className="mono">saves/</code>
             </span>
             <button
               className="btn btn-glass"
               onClick={() => launcherBridge.openInstanceFolder(instance.id, 'saves')}
             >
-              <FolderOpen size={14} /> Ouvrir le dossier saves
-            </button>
+              <FolderOpen size={14} />{" " + tr("Ouvrir le dossier saves")}</button>
           </div>
           {content.worlds.length === 0 ? (
-            <div className="glass-card" style={{ padding: 40, textAlign: 'center', color: 'var(--text-secondary)' }}>
-              Aucun monde solo trouvé pour le moment. Lancez l’instance pour créer votre premier monde !
-            </div>
+            <div className="glass-card" style={{ padding: 40, textAlign: 'center', color: 'var(--text-secondary)' }}>{tr("Aucun monde solo trouvé pour le moment. Lancez l’instance pour créer votre premier monde !")}</div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
               {content.worlds.map((w) => (
@@ -607,7 +622,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: 14 }}>{w.name}</div>
                     <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                      {w.datapacksCount} datapack(s) • {new Date(w.modifiedAt).toLocaleDateString()}
+                      {w.datapacksCount}{" " + tr("pack(s) de données •") + " "}{new Date(w.modifiedAt).toLocaleDateString()}
                     </div>
                   </div>
                 </div>
@@ -620,20 +635,15 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
       {activeTab === 'screenshots' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-              Captures d’écran prises en jeu (F2)
-            </span>
+            <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{tr("Captures d’écran prises en jeu (F2)")}</span>
             <button
               className="btn btn-glass"
               onClick={() => launcherBridge.openInstanceFolder(instance.id, 'screenshots')}
             >
-              <FolderOpen size={14} /> Ouvrir le dossier screenshots
-            </button>
+              <FolderOpen size={14} />{" " + tr("Ouvrir le dossier screenshots")}</button>
           </div>
           {content.screenshots.length === 0 ? (
-            <div className="glass-card" style={{ padding: 40, textAlign: 'center', color: 'var(--text-secondary)' }}>
-              Aucune capture d’écran enregistrée dans cette instance (appuyez sur F2 en jeu).
-            </div>
+            <div className="glass-card" style={{ padding: 40, textAlign: 'center', color: 'var(--text-secondary)' }}>{tr("Aucune capture d’écran enregistrée dans cette instance (appuyez sur F2 en jeu).")}</div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 14 }}>
               {content.screenshots.map((shot) => (
@@ -657,25 +667,17 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
         <form onSubmit={handleSaveSettings} className="glass-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
-              <h3 className="heading-font" style={{ fontSize: 16.5, fontWeight: 700 }}>
-                Configuration dédiée de l’instance
-              </h3>
-              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                Personnalisez la version Minecraft, le Modloader, la RAM, Java et les arguments JVM de cette instance.
-              </p>
+              <h3 className="heading-font" style={{ fontSize: 16.5, fontWeight: 700 }}>{tr("Configuration dédiée de l’instance")}</h3>
+              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{tr("Personnalisez la version Minecraft, le Modloader, la RAM, Java et les arguments JVM de cette instance.")}</p>
             </div>
             {savedToast && (
-              <span className="glass-pill" style={{ background: 'rgba(16, 185, 129, 0.2)', color: '#34d399' }}>
-                ✓ Réglages sauvegardés
-              </span>
+              <span className="glass-pill" style={{ background: 'rgba(16, 185, 129, 0.2)', color: '#34d399' }}>{tr("✓ Réglages sauvegardés")}</span>
             )}
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Nom de l’instance
-              </label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Nom de l’instance")}</label>
               <input className="glass-input" value={editName} onChange={(e) => setEditName(e.target.value)} />
             </div>
             <div>
@@ -689,9 +691,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           {/* Version & Loader */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14 }}>
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Version Minecraft
-              </label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Version Minecraft")}</label>
               <select
                 className="glass-select mono"
                 value={editMcVersion}
@@ -707,15 +707,13 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Modloader
-              </label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Modloader")}</label>
               <select
                 className="glass-select"
                 value={editLoader}
                 onChange={(e) => setEditLoader(e.target.value as ModLoader)}
               >
-                <option value="vanilla">Vanilla (Officiel)</option>
+                <option value="vanilla">{tr("Vanilla (Officiel)")}</option>
                 <option value="fabric">Fabric</option>
                 <option value="neoforge">NeoForge</option>
                 <option value="forge">Forge</option>
@@ -724,9 +722,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Version du Loader
-              </label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Version du Loader")}</label>
               <select
                 className="glass-select mono"
                 value={editLoaderVersion}
@@ -734,7 +730,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                 disabled={editLoader === 'vanilla'}
               >
                 {editLoader === 'vanilla' ? (
-                  <option value="">Aucune (Vanilla)</option>
+                  <option value="">{tr("Aucune (Vanilla)")}</option>
                 ) : (
                   loaderVersions.map((lv) => (
                     <option key={lv.version} value={lv.version}>
@@ -750,10 +746,9 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div className="glass-card" style={{ padding: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                <span style={{ fontSize: 12.5, fontWeight: 600 }}>RAM Minimale (-Xms)</span>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>{tr("RAM Minimale (-Xms)")}</span>
                 <span className="mono" style={{ color: 'var(--accent-secondary)', fontSize: 12.5 }}>
-                  {editMinRam} Mo
-                </span>
+                  {editMinRam}{" " + tr("Mo")}</span>
               </div>
               <input
                 type="range"
@@ -768,10 +763,9 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
 
             <div className="glass-card" style={{ padding: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                <span style={{ fontSize: 12.5, fontWeight: 600 }}>RAM Maximale (-Xmx)</span>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>{tr("RAM Maximale (-Xmx)")}</span>
                 <span className="mono" style={{ color: 'var(--accent-secondary)', fontSize: 12.5 }}>
-                  {editMaxRam} Mo ({(editMaxRam / 1024).toFixed(1)} Go)
-                </span>
+                  {editMaxRam}{" " + tr("Mo (")}{(editMaxRam / 1024).toFixed(1)}{" " + tr("Go)")}</span>
               </div>
               <input
                 type="range"
@@ -788,9 +782,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           {/* Resolution & Fullscreen */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14, alignItems: 'end' }}>
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Largeur fenêtre (px)
-              </label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Largeur fenêtre (px)")}</label>
               <input
                 type="number"
                 className="glass-input mono"
@@ -799,9 +791,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Hauteur fenêtre (px)
-              </label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Hauteur fenêtre (px)")}</label>
               <input
                 type="number"
                 className="glass-input mono"
@@ -810,7 +800,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               />
             </div>
             <div className="glass-card" style={{ padding: '9px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 13, fontWeight: 500 }}>Plein écran au lancement</span>
+              <span style={{ fontSize: 13, fontWeight: 500 }}>{tr("Plein écran au lancement")}</span>
               <div
                 className={`glass-switch ${editFullscreen ? 'checked' : ''}`}
                 onClick={() => setEditFullscreen(!editFullscreen)}
@@ -823,13 +813,11 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           {/* Java Path & JVM Args */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Exécutable Java personnalisé (laisser vide = détection auto)
-              </label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Exécutable Java personnalisé (laisser vide = détection auto)")}</label>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input
                   className="glass-input mono"
-                  placeholder="Auto (Java 8 / 17 / 21 selon version MC)"
+                  placeholder={tr("Auto (Java 8 / 17 / 21 selon version MC)")}
                   value={editJavaPath}
                   onChange={(e) => setEditJavaPath(e.target.value)}
                 />
@@ -843,16 +831,12 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                     });
                     if (p) setEditJavaPath(p);
                   }}
-                >
-                  Parcourir
-                </button>
+                >{tr("Parcourir")}</button>
               </div>
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Arguments JVM additionnels
-              </label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Arguments JVM additionnels")}</label>
               <input
                 className="glass-input mono"
                 value={editJvmArgs}
@@ -863,18 +847,22 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
 
           {/* Footer actions */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--glass-border)' }}>
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <RepairInstanceControl instanceId={instance.id} disabled={isRunning || isInstalling || backingUp}
+                onRepaired={() => void launcherBridge.getInitialData().then(({ instances }) => onInstancesUpdated(instances))} />
+              <button type="button" className="btn btn-glass" onClick={handleBackup} disabled={backingUp}>
+                <Save size={14} /> {backingUp ? tr("Sauvegarde…") : tr("Sauvegarder")}
+              </button>
               <button type="button" className="btn btn-glass" onClick={handleDuplicate}>
-                <Copy size={14} /> Dupliquer l’instance
-              </button>
+                <Copy size={14} />{" " + tr("Dupliquer l’instance")}</button>
               <button type="button" className="btn btn-danger" onClick={handleDeleteInstance}>
-                <Trash2 size={14} /> Supprimer l’instance
-              </button>
+                <Trash2 size={14} />{" " + tr("Supprimer l’instance")}</button>
             </div>
             <button type="submit" className="btn btn-primary" disabled={savingSettings}>
-              <Save size={15} /> {savingSettings ? 'Enregistrement...' : 'Enregistrer les réglages'}
+              <Save size={15} /> {savingSettings ? tr("Enregistrement...") : tr("Enregistrer les réglages")}
             </button>
           </div>
+          {backupMessage && <p role="status" className="selectable" style={{ color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{localizeAppMessage(backupMessage)}</p>}
         </form>
       )}
     </div>
