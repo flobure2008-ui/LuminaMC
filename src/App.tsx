@@ -112,16 +112,28 @@ export const App: React.FC = () => {
       if (data.runningInstanceIds) setRunningIds(data.runningInstanceIds);
     });
 
+    const maxLogEntries = 400;
+    let pendingLogs: Omit<GameLogEntry, 'id' | 'timestamp'>[] = [];
+    let logTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushLogs = () => {
+      logTimer = null;
+      const timestamp = new Date().toLocaleTimeString();
+      const batch = pendingLogs.map((entry) => ({
+        id: `${Date.now()}-${Math.random()}`,
+        timestamp,
+        ...entry,
+      }));
+      pendingLogs = [];
+      setLogs((prev) => [...prev, ...batch].slice(-maxLogEntries));
+    };
     const unsubLog = launcherBridge.onGameLog((entry) => {
-      const now = new Date().toLocaleTimeString();
-      setLogs((prev) => [
-        ...prev.slice(-400),
-        {
-          id: `${Date.now()}-${Math.random()}`,
-          timestamp: now,
-          ...entry,
-        },
-      ]);
+      pendingLogs.push(entry);
+      if (pendingLogs.length >= maxLogEntries) {
+        if (logTimer !== null) clearTimeout(logTimer);
+        flushLogs();
+      } else if (logTimer === null) {
+        logTimer = setTimeout(flushLogs, 100);
+      }
     });
 
     const unsubProg = launcherBridge.onGameProgress((prog) => {
@@ -156,6 +168,8 @@ export const App: React.FC = () => {
 
     return () => {
       unsubLog();
+      if (logTimer !== null) clearTimeout(logTimer);
+      pendingLogs = [];
       unsubProg();
       unsubState();
       unsubJava();
