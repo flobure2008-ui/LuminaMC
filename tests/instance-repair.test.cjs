@@ -70,7 +70,14 @@ async function setup(t, files = null) {
   function run(signal, platform) {
     return repairInstance({
       root, instance, fetchImpl, signal, platform, onProgress: event => progress.push(event),
-      resolveLibraryArtifacts: lib => [lib.downloads?.artifact || lib.fixture].filter(Boolean).map(a => ({ relPath: a.path, url: a.url, isNative: Boolean(a.isNative) })),
+      resolveLibraryArtifacts: lib => {
+        if (lib.url) {
+          const [group, artifact, version] = lib.name.split(':');
+          const relPath = group.replace(/\./g, '/') + '/' + artifact + '/' + version + '/' + artifact + '-' + version + '.jar';
+          return [{ relPath, url: lib.url + relPath }];
+        }
+        return [lib.downloads?.artifact || lib.fixture].filter(Boolean).map(a => ({ relPath: a.path, url: a.url, isNative: Boolean(a.isNative) }));
+      },
     });
   }
   async function noStaging() {
@@ -140,12 +147,12 @@ test('Fabric uses official source and Maven hashes; unsupported libraries are re
   const f = await setup(t);
   Object.assign(f.instance, { loader: 'fabric', loaderVersion: '1.1.1', customVersionId: 'fabric-loader-1.1.1-' + version });
   const profileUrl = 'https://meta.fabricmc.net/v2/versions/loader/' + version + '/1.1.1/profile/json';
-  const unavailable = 'https://maven.fabricmc.net/test/no-checksum.jar';
+  const unavailable = 'https://maven.fabricmc.net/test/unavailable/1.1.1/unavailable-1.1.1.jar';
   f.served.set(profileUrl, bytes({
-    id: f.instance.customVersionId, inheritsFrom: version,
+    id: f.instance.customVersionId, inheritsFrom: version, mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient',
     libraries: [
-      { name: 'test:fabric:1.1.1', fixture: { path: 'test/fabric/1.1.1/fabric-1.1.1.jar', url: loaderLibUrl } },
-      { name: 'test:unavailable:1.1.1', fixture: { path: 'test/no-checksum.jar', url: unavailable } },
+      { name: 'test:fabric:1.1.1', url: 'https://maven.fabricmc.net/' },
+      { name: 'test:unavailable:1.1.1', url: 'https://maven.fabricmc.net/' },
     ],
   }));
   f.served.set(loaderLibUrl, bytes('fabric shim'));
@@ -187,7 +194,14 @@ test('Quilt resolves the installed profile version instead of choosing the lates
   const f = await setup(t);
   Object.assign(f.instance, { loader: 'quilt', loaderVersion: 'latest', customVersionId: 'quilt-loader-1.6.1-' + version });
   const profile = 'https://meta.quiltmc.org/v3/versions/loader/' + version + '/1.6.1/profile/json';
-  f.served.set(profile, bytes({ id:'quilt-official-profile', inheritsFrom: version, libraries: [] }));
+  f.served.set(profile, bytes({
+    id: 'quilt-official-profile',
+    inheritsFrom: version,
+    mainClass: 'org.quiltmc.loader.impl.launch.knot.KnotClient',
+    libraries: [{ name: 'test:fabric:1.1.1', url: 'https://maven.fabricmc.net/' }],
+  }));
+  f.served.set(loaderLibUrl, bytes('quilt dependency'));
+  f.served.set(loaderLibUrl + '.sha1', bytes(sha(bytes('quilt dependency'))));
   const result = await f.run();
   assert.equal(result.status, 'verified');
   assert.ok(f.requests.includes(profile));

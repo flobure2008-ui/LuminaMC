@@ -18,7 +18,7 @@ test('Modrinth mods and datapacks retain the instance compatibility filters', ()
 });
 
 test('CurseForge only selects an official downloadable result for the game version', () => {
-  const right = { gameVersions: ['1.21'], downloadUrl: 'https://fixture.invalid/mod' };
+  const right = { gameVersions: ['1.21'], downloadUrl: 'https://cdn.modrinth.com/mod' };
   assert.equal(selectCurseForgeFile([{ ...right, gameVersions: ['1.20'] }, { ...right, downloadUrl: null }, right], '1.21'), right);
   assert.equal(selectCurseForgeFile([], '1.21'), undefined);
 });
@@ -26,7 +26,7 @@ test('CurseForge only selects an official downloadable result for the game versi
 const bytes = Buffer.from('mod file fixture');
 const required = {
   path: 'mods/example.jar',
-  downloads: ['https://fixture.invalid/mod'],
+  downloads: ['https://cdn.modrinth.com/mod'],
   fileSize: bytes.length,
   hashes: { sha1: createHash('sha1').update(bytes).digest('hex') },
 };
@@ -48,7 +48,7 @@ test('pack rejects an unavailable or corrupt required file and does not leave a 
 }));
 
 test('pack may skip unavailable optional and server-only files but retries a declared mirror', () => run(async (directory) => {
-  const file = { ...required, downloads: ['https://fixture.invalid/first', 'https://fixture.invalid/mod'] };
+  const file = { ...required, downloads: ['https://cdn.modrinth.com/first', 'https://cdn.modrinth.com/mod'] };
   const optional = { ...required, path: 'mods/optional.jar', env: {client: 'optional'}, downloads: [] };
   const server = { ...required, path: 'mods/server.jar', env: {client: 'unsupported'} };
   const visited = [];

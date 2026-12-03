@@ -11,9 +11,13 @@ const { readScreenshotPreviews } = require('./screenshot-gallery.cjs');
 const { readInstanceCounts, startupSummary } = require('./instance-counts.cjs');
 const { RUST_PREVIEW_MIN_FILES, createModInventoryReader, readNodeInventory, resolveInventoryBinary } = require('./inventory.cjs');
 const { publishFileSync, writeJsonSync, requestUrl } = require('./security-io.cjs');
+const { fabricLikeProfile, savedFabricLikeProfile, requireLoaderVersion, installedLoaderProfileId } = require('./loader-profile.cjs');
 const { publicVersion, instanceDirectory, instanceMetadata, officialFetch } = require('./instance-boundary.cjs');
 const { backupInstanceDirectory, restoreInstanceDirectory } = require('./instance-backup.cjs');
-const { installDownload, runInstallPool, installManifest, cachedArtifactMatches } = require('./install-download.cjs');
+const {
+  installDownload, runInstallPool, installManifest, installVersionMetadata,
+  installForgeCatalog, selectMavenVersion, cachedArtifactMatches,
+} = require('./install-download.cjs');
 const { pipeline: pipelineAsync } = require('node:stream/promises');
 const { Readable, Transform } = require('stream');
 const { checkForUpdates, fetchWindowsReleaseAsset, RELEASES_PAGE } = require('./updater.cjs');
@@ -21,6 +25,7 @@ const { stageVerifiedInstaller, cleanOldInstallerStaging, MAX_INSTALLER_BYTES } 
 const { repairInstance: verifyAndRepair } = require('./instance-repair.cjs');
 const { localizeDialog, setLauncherLanguage } = require('./locale.cjs');
 const dialog = localizeDialog(nativeDialog);
+const { normalizeOfflineUsername, generateOfflineUUID, gameAccessToken } = require('./offline-profile.cjs');
 const { waitForGameSpawn, requestGameStop, gameCloseState } = require('./game-process.cjs');
 
 // Fix Windows Chromium disk/GPU cache lock errors ("Unable to move the cache: Accès refusé (0x5)")
@@ -93,16 +98,6 @@ function ensureDirectories() {
       fs.mkdirSync(dir, { recursive: true });
     }
   });
-}
-
-// Minecraft offline mode specifies Java's nameUUIDFromBytes (UUID v3).
-// This identifier is not an authentication, integrity, or confidentiality control.
-function generateOfflineUUID(username) {
-  const md5Bytes = crypto.createHash('md5').update(`OfflinePlayer:${username}`, 'utf8').digest();
-  md5Bytes[6] = (md5Bytes[6] & 0x0f) | 0x30; // Version 3
-  md5Bytes[8] = (md5Bytes[8] & 0x3f) | 0x80; // Variant
-  const hex = md5Bytes.toString('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
 function ensureInstanceFolders(instanceDir) {
@@ -707,7 +702,7 @@ ipcMain.handle('app:selectDirectory', async () => {
 // ============================================================================
 
 ipcMain.handle('auth:loginOffline', async (_e, username) => {
-  const cleanName = String(username || '').trim().replace(/[^a-zA-Z0-9_]/g, '').slice(0, 16) || 'Player';
+  const cleanName = normalizeOfflineUsername(username);
   const uuid = generateOfflineUUID(cleanName);
 
   // Try to fetch real Mojang skin if premium username exists
@@ -1682,7 +1677,7 @@ ipcMain.handle('catalog:install', async (_e, params) => {
     ? ['https://cdn.modrinth.com']
     : ['https://edge.forgecdn.net', 'https://mediafilez.forgecdn.net', 'https://media.forgecdn.net'];
   if (!allowedOrigins.includes(expectedOrigin)) throw new Error('Lien de catalogue non pris en charge.');
-  await installDownload(downloadUrl, destFilePath, { sha1, sha512, size, createOnly: true, fetchImpl: officialFetch(expectedOrigin), onProgress: (prog) => {
+  await installDownload(downloadUrl, destFilePath, { sha1, sha512, size, createOnly: true, source: 'catalog', onProgress: (prog) => {
     sendToRenderer('catalog:progress', {
       projectId: item.id,
       title: item.title,
@@ -1762,6 +1757,7 @@ async function installCatalogModpack(item) {
   try {
     const tempPackPath = path.join(staging, 'pack.mrpack');
     await installDownload(primaryFile.url, tempPackPath, {
+      source: 'catalog',
       sha1: primaryFile.hashes.sha1,
       size: primaryFile.size,
       onProgress: (prog) => sendToRenderer('catalog:progress', {
@@ -2091,7 +2087,7 @@ async function prepareAdoptiumJavaRuntime(major, onProgress, signal) {
   const extractDir = path.join(staging, 'runtime');
   const finalDir = path.join(runtimesRoot, 'jre-' + major + '-' + crypto.randomUUID());
   try {
-    await installDownload(link.href, archivePath, { signal, sha256: artifact.checksum, size: artifact.size, onProgress });
+    await installDownload(link.href, archivePath, { signal, source: 'java', sha256: artifact.checksum, size: artifact.size, onProgress });
     signal?.throwIfAborted();
     fs.mkdirSync(extractDir);
     if (ext === 'zip') {
@@ -2622,10 +2618,10 @@ async function prepareModloaderProfile(instance, catalogVersion, sharedMcRoot, j
         throw new Error(`Aucun loader ${instance.loader} disponible pour Minecraft ${instance.mcVersion}.`);
       }
       const selected = !loaderVer || loaderVer === 'latest' ? list[0] : list.find((entry) => entry.loader?.version === loaderVer);
-      loaderVer = publicVersion(selected?.loader?.version);
+      loaderVer = requireLoaderVersion(selected?.loader?.version);
     }
 
-    const customId = `${instance.loader}-loader-${loaderVer}-${instance.mcVersion}`;
+    const customId = `${instance.loader}-loader-${loaderVer}-${mcVersion}`;
     const customDir = path.join(sharedMcRoot, 'versions', customId);
     const customJsonPath = path.join(customDir, `${customId}.json`);
 
@@ -2634,10 +2630,9 @@ async function prepareModloaderProfile(instance, catalogVersion, sharedMcRoot, j
       instance.loader === 'fabric'
         ? `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}/${encodeURIComponent(loaderVer)}/profile/json`
         : `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(mcVersion)}/${encodeURIComponent(loaderVer)}/profile/json`;
-    const profileJson = await loaderJson(profileUrl, instance.loader === 'fabric' ? 'https://meta.fabricmc.net' : 'https://meta.quiltmc.org');
-    if (profileJson.inheritsFrom !== mcVersion) throw new Error('Version Minecraft ou du modloader invalide.');
-    profileJson.id = customId;
-    writeJsonSync(customJsonPath, profileJson);
+    const response = await loaderJson(profileUrl, instance.loader === 'fabric' ? 'https://meta.fabricmc.net' : 'https://meta.quiltmc.org');
+    const profile = fabricLikeProfile(response, { loader: instance.loader, loaderVersion: loaderVer, mcVersion });
+    writeJsonSync(customJsonPath, profile);
     return customId;
   }
 
@@ -2646,50 +2641,53 @@ async function prepareModloaderProfile(instance, catalogVersion, sharedMcRoot, j
     const profilesPath = path.join(sharedMcRoot, 'launcher_profiles.json');
     writeJsonSync(profilesPath, { profiles: {} }, { createOnly: true });
 
-    let loaderVer = instance.loaderVersion;
-    let installerUrl = '';
-    let expectedCustomId = '';
+    const requestedLoader = instance.loaderVersion === 'latest' ? '' : instance.loaderVersion;
+    let loaderVer;
+    let installerUrl;
+    let expectedCustomId;
 
     if (instance.loader === 'neoforge') {
-      if (!loaderVer || loaderVer === 'latest') {
-        const nfData = await loaderJson(
-          'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge', 'https://maven.neoforged.net'
-        );
-        const parts = instance.mcVersion.split('.');
-        const prefix =
-          parts[0] === '1' && parts.length >= 2
-            ? `${parts[1]}.${parts[2] || '0'}.`
-            : `${instance.mcVersion}.`;
-        const allVers = (nfData.versions || []).reverse();
-        loaderVer = prefix ? allVers.find((v) => v.startsWith(prefix)) : null;
+      const nfData = await loaderJson(
+        'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge', 'https://maven.neoforged.net'
+      );
+      const parts = mcVersion.split('.');
+      const prefix = parts[0] === '1' && parts.length >= 2
+        ? `${parts[1]}.${parts[2] || '0'}.`
+        : `${mcVersion}.`;
+      const selected = selectMavenVersion(
+        Array.isArray(nfData?.versions) ? nfData.versions.slice().reverse() : [],
+        prefix,
+        requestedLoader,
+        !requestedLoader
+      );
+      if (!selected) {
+        throw new Error(`Aucune version NeoForge disponible pour Minecraft ${mcVersion}.`);
       }
-      if (!loaderVer) {
-        throw new Error(`Aucune version NeoForge disponible pour Minecraft ${instance.mcVersion}.`);
-      }
-      publicVersion(loaderVer);
+      loaderVer = requireLoaderVersion(selected);
       expectedCustomId = `neoforge-${loaderVer}`;
       installerUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${loaderVer}/neoforge-${loaderVer}-installer.jar`;
     } else {
-      if (!loaderVer || loaderVer === 'latest') {
+      let requestedForge = requestedLoader;
+      if (!requestedForge) {
         const promos = await loaderJson(
           'https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json', 'https://files.minecraftforge.net'
         );
         const p = promos.promos || {};
-        loaderVer = p[`${instance.mcVersion}-recommended`] || p[`${instance.mcVersion}-latest`];
+        requestedForge = p[`${mcVersion}-recommended`] || p[`${mcVersion}-latest`];
       }
-      if (!loaderVer) {
-        throw new Error(`Aucune version Forge disponible pour Minecraft ${instance.mcVersion}.`);
+      const prefix = `${mcVersion}-`;
+      const fullForgeVer = selectMavenVersion(await installForgeCatalog(signal), prefix, requestedForge ? prefix + requestedForge : '');
+      if (!fullForgeVer) {
+        throw new Error(`Aucune version Forge disponible pour Minecraft ${mcVersion}.`);
       }
-      publicVersion(loaderVer);
-      const fullForgeVer = `${instance.mcVersion}-${loaderVer}`;
-      expectedCustomId = `${instance.mcVersion}-forge-${loaderVer}`;
+      loaderVer = requireLoaderVersion(fullForgeVer.slice(prefix.length));
+      expectedCustomId = `${mcVersion}-forge-${loaderVer}`;
       installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${fullForgeVer}/forge-${fullForgeVer}-installer.jar`;
     }
 
-    const existingJson = path.join(sharedMcRoot, 'versions', expectedCustomId, `${expectedCustomId}.json`);
-    if (fs.existsSync(existingJson)) {
-      return expectedCustomId;
-    }
+    const versionsRoot = path.join(sharedMcRoot, 'versions');
+    const installedProfile = installedLoaderProfileId(versionsRoot, expectedCustomId);
+    if (installedProfile) return installedProfile;
 
     const installerDir = fs.mkdtempSync(path.join(getBaseDataDir(), '.lumina-installer-'));
     const installerJar = path.join(installerDir, 'installer.jar');
@@ -2713,7 +2711,7 @@ async function prepareModloaderProfile(instance, catalogVersion, sharedMcRoot, j
       }
       const sha1 = checksum.trim();
       if (!/^[a-f0-9]{40}$/i.test(sha1)) throw new Error('Installateur du modloader non v\u00e9rifi\u00e9.');
-      await installDownload(installerUrl, installerJar, { signal, sha1, fetchImpl });
+      await installDownload(installerUrl, installerJar, { signal, sha1 });
       signal.throwIfAborted();
 
       sendToRenderer('game:state', {
@@ -2743,7 +2741,9 @@ async function prepareModloaderProfile(instance, catalogVersion, sharedMcRoot, j
         proc.on('error', (error) => { if (!signal.aborted) reject(error); });
       });
 
-      return expectedCustomId;
+      const installedId = installedLoaderProfileId(versionsRoot, expectedCustomId);
+      if (!installedId) throw new Error('Version Minecraft ou du modloader invalide.');
+      return installedId;
     } finally { fs.rmSync(installerDir, { recursive: true, force: true }); }
   }
   throw new Error('Version Minecraft ou du modloader invalide.');
@@ -2796,9 +2796,9 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
     const versionJsonPath = path.join(versionDir, `${instance.mcVersion}.json`);
     const versionJarPath = path.join(versionDir, `${instance.mcVersion}.jar`);
 
-    await installDownload(verEntry.url, versionJsonPath, { signal, sha1: verEntry.sha1 });
+    const { metadata: versionJson, bytes: versionMetadataBytes } = await installVersionMetadata(verEntry, signal);
     checkInstallationCanceled(instanceId);
-    const versionJson = JSON.parse(fs.readFileSync(versionJsonPath, 'utf8'));
+    publishFileSync(versionJsonPath, versionMetadataBytes);
 
     // 2. Check / Install required exact Java Runtime (8, 17, 21, or 25)
     sendToRenderer('game:state', {
@@ -3081,7 +3081,10 @@ async function launchInstance(instanceId, signal) {
       `${instance.customVersionId}.json`
     );
     if (fs.existsSync(customJsonPath)) {
-      loaderJson = JSON.parse(fs.readFileSync(customJsonPath, 'utf8'));
+      const cached = JSON.parse(fs.readFileSync(customJsonPath, 'utf8'));
+      loaderJson = instance.loader === 'fabric' || instance.loader === 'quilt'
+        ? savedFabricLikeProfile(cached, instance)
+        : cached;
     }
   }
 
@@ -3231,8 +3234,9 @@ async function launchInstance(instanceId, signal) {
     instDir
   );
 
+  const accessToken = gameAccessToken(activeAccount);
   const cleanUuid = (activeAccount.uuid || '').replace(/-/g, '');
-  const authSession = `token:${activeAccount.accessToken || '0'}:${cleanUuid || '0'}`;
+  const authSession = `token:${accessToken}:${cleanUuid || '0'}`;
 
   const gameRepMap = {
     '${auth_player_name}': activeAccount.username,
@@ -3243,7 +3247,7 @@ async function launchInstance(instanceId, signal) {
     '${game_assets}': resolvedGameAssetsDir,
     '${assets_index_name}': assetIndexId,
     '${auth_uuid}': activeAccount.uuid,
-    '${auth_access_token}': activeAccount.accessToken || '0',
+    '${auth_access_token}': accessToken,
     '${clientid}': '0',
     '${auth_xuid}': '0',
     '${user_type}': activeAccount.type === 'microsoft' ? 'msa' : 'mojang',
@@ -3290,7 +3294,7 @@ async function launchInstance(instanceId, signal) {
       '--uuid',
       activeAccount.uuid,
       '--accessToken',
-      activeAccount.accessToken || '0',
+      accessToken,
       '--versionType',
       'release'
     );

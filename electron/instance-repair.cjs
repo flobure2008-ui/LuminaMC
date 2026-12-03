@@ -8,6 +8,7 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const AdmZip = require('adm-zip');
 const { resolveContainedPath } = require('./path-utils.cjs');
+const { fabricLikeProfile } = require('./loader-profile.cjs');
 
 const MANIFEST_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
 const ASSETS_BASE = 'https://resources.download.minecraft.net/';
@@ -299,9 +300,11 @@ async function trustedLoader(instance, selected, fetchImpl, signal) {
   if (loader === 'fabric' || loader === 'quilt') {
     const endpoint = loader === 'fabric' ? 'https://meta.fabricmc.net/v2/' : 'https://meta.quiltmc.org/v3/';
     const url = endpoint + 'versions/loader/' + encodeURIComponent(mcVersion) + '/' + encodeURIComponent(version) + '/profile/json';
-    const data = parseJson(await fetchBytes(url, fetchImpl, signal));
-    if (data.inheritsFrom !== mcVersion || !Array.isArray(data.libraries)) throw repairError('invalidMetadata');
-    data.id = id; // match the installed launcher profile filename, including Quilt's suffix
+    const raw = parseJson(await fetchBytes(url, fetchImpl, signal));
+    let data;
+    try { data = fabricLikeProfile(raw, { loader, loaderVersion: version, mcVersion }); }
+    catch { throw repairError('invalidMetadata'); }
+    if (data.id !== id) throw repairError('invalidMetadata');
     return { data, incoming: Buffer.from(JSON.stringify(data, null, 2)), derived: false };
   }
   const coordinate = loader === 'forge' ? mcVersion + '-' + version : version;
