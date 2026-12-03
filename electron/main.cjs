@@ -2549,6 +2549,7 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
   }
 
   const detected = await detectAllJavaRuntimes();
+  signal?.throwIfAborted();
   // Require exact major version match because:
   // - MC 1.0 - 1.16.5 (Java 8) uses LaunchWrapper which crashes on Java 9+ (ClassCastException URLClassLoader)
   // - MC 26.3+ (Java 25) uses class file version 69.0 which crashes on Java 21/17
@@ -3069,7 +3070,7 @@ async function launchInstance(instanceId, signal) {
 
   // Resolve or auto-install the exact required Java version (e.g. Java 25 for 26.3, Java 8 for 1.0)
   const requiredMajor = getRequiredJavaMajor(instance.mcVersion, versionJson);
-  const javaPath = await resolveOrInstallJavaForInstance(instance, instanceId, cfg, versionJson);
+  const javaPath = await resolveOrInstallJavaForInstance(instance, instanceId, cfg, versionJson, signal);
 
   let loaderJson = null;
   if (instance.customVersionId) {
