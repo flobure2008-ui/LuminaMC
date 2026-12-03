@@ -565,3 +565,18 @@ input[type='range']:active::-webkit-slider-thumb {
 .heading-font {
   font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
 }
+
+/* The Rust preview avoids expensive live backdrop compositing on both platforms. */
+.lumina-low-power .titlebar,
+.lumina-low-power .sidebar-dock,
+.lumina-low-power .main-stage,
+.lumina-low-power .glass-card,
+.lumina-low-power .modal-glass {
+  background: #101625;
+  backdrop-filter: none;
+}
+
+.lumina-low-power .modal-overlay {
+  backdrop-filter: none;
+  animation: none;
+}

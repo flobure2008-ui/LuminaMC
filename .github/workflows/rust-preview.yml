@@ -1,0 +1,38 @@
+name: LuminaMC Rust Preview (build only)
+
+on:
+  push:
+    branches: [experiment/rust-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build the native inventory helper
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Compile the locked crate
+        run: cargo +1.100.1 build --locked --release --manifest-path experiments/rust-inventory/Cargo.toml
+      - run: npm ci
+      - name: Test the actual Rust helper and fallback
+        env:
+          LUMINAMC_TEST_RUST_INVENTORY: '1'
+        run: node --test tests/*.test.cjs
+      - name: Type-check without emitting files
+        run: npx --no-install tsc --noEmit
+      - run: npm run build
+      - name: Build the unpacked alpha without publishing
+        run: node scripts/pack-rust-preview.cjs 1.1.0-alpha.1

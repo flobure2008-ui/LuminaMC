@@ -107,19 +107,46 @@ export const App: React.FC = () => {
   const [javaProgress, setJavaProgress] = useState<JavaProgressEvent | null>(null);
   const [logs, setLogs] = useState<GameLogEntry[]>([]);
 
+  const [startup, setStartup] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [startupAttempt, setStartupAttempt] = useState(0);
+
   useEffect(() => {
-    launcherBridge.getInitialData().then((data) => {
+    let cancelled = false;
+    let deferred: number | undefined;
+    launcherBridge.getInitialData(true).then((data) => {
+      if (cancelled) return;
       if (data.config?.settings) setSettings(data.config.settings);
       if (data.config?.accounts) setAccounts(data.config.accounts);
       if (data.config?.activeAccountId) setActiveAccountId(data.config.activeAccountId);
       if (data.config?.wardrobe) setWardrobe(data.config.wardrobe);
-      if (data.instances?.length) {
-        setInstances(data.instances);
-        setSelectedInstanceId(data.instances[0].id);
-      }
+      setInstances(data.instances);
+      setSelectedInstanceId((current) => current || data.instances[0]?.id || '');
       if (data.runningInstanceIds) setRunningIds(data.runningInstanceIds);
+      setStartup('ready');
+      if (data.instances.length) {
+        deferred = window.requestIdleCallback(() => {
+          launcherBridge.getInstanceCounts().then((countsById) => {
+            if (cancelled) return;
+            setInstances((current) => current.map((instance) => {
+              const count = Object.hasOwn(countsById, instance.id) ? countsById[instance.id] : undefined;
+              return !instance.counts && count ? { ...instance, counts: count } : instance;
+            }));
+          }).catch((error) => console.warn('Instance counts unavailable:', error));
+        }, { timeout: 500 });
+      }
+    }).catch((error) => {
+      if (!cancelled) {
+        console.error('Launcher startup data unavailable:', error);
+        setStartup('error');
+      }
     });
+    return () => {
+      cancelled = true;
+      if (deferred !== undefined) window.cancelIdleCallback(deferred);
+    };
+  }, [startupAttempt]);
 
+  useEffect(() => {
     const maxLogEntries = 400;
     let pendingLogs: Omit<GameLogEntry, 'id' | 'timestamp'>[] = [];
     let logTimer: ReturnType<typeof setTimeout> | null = null;
@@ -515,13 +542,26 @@ export const App: React.FC = () => {
         </aside>
 
         {/* Main Glass Stage */}
-        <main className="main-stage">
+        <main className="main-stage" data-startup-state={startup} aria-busy={startup === 'loading'}>
           <div className="stage-scroll">
             <div className="stage-transition" key={activeNav}>
             {/* ============================================================== */}
             {/* TAB: HOME */}
             {/* ============================================================== */}
-            {activeNav === 'home' && (
+            {activeNav === 'home' && startup !== 'ready' && (
+              <div role={startup === 'error' ? 'alert' : 'status'} style={{ padding: 24 }}>
+                {startup === 'error' ? (
+                  <>
+                    Impossible de charger les instances.
+                    <button className="btn btn-glass" onClick={() => {
+                      setStartup('loading');
+                      setStartupAttempt((count) => count + 1);
+                    }}>Réessayer</button>
+                  </>
+                ) : 'Chargement des instances…'}
+              </div>
+            )}
+            {activeNav === 'home' && startup === 'ready' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
                 {/* Hero Banner for Active Instance */}
                 {activeInstance && (
@@ -615,28 +655,28 @@ export const App: React.FC = () => {
                             }}
                           >
                             <Box size={14} color="var(--accent-secondary)" />
-                            {activeInstance.counts?.mods ?? 0} Mods
+                            {activeInstance.counts?.mods ?? '…'} Mods
                           </button>
                           <button
                             className="btn btn-glass"
                             onClick={() => openExplorerFor(activeInstance.id, 'shader')}
                           >
                             <Sparkles size={14} color="#f59e0b" />
-                            {activeInstance.counts?.shaders ?? 0} Shaders
+                            {activeInstance.counts?.shaders ?? '…'} Shaders
                           </button>
                           <button
                             className="btn btn-glass"
                             onClick={() => openExplorerFor(activeInstance.id, 'resourcepack')}
                           >
                             <Palette size={14} color="#ec4899" />
-                            {activeInstance.counts?.resourcepacks ?? 0} Packs de Textures
+                            {activeInstance.counts?.resourcepacks ?? '…'} Packs de Textures
                           </button>
                           <button
                             className="btn btn-glass"
                             onClick={() => openExplorerFor(activeInstance.id, 'datapack')}
                           >
                             <Layers size={14} color="#a855f7" />
-                            {activeInstance.counts?.datapacks ?? 0} Datapacks
+                            {activeInstance.counts?.datapacks ?? '…'} Datapacks
                           </button>
                           <button
                             className="btn btn-glass"
@@ -916,9 +956,9 @@ export const App: React.FC = () => {
                             }}
                           >
                             <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', display: 'flex', gap: 8 }}>
-                              <span>{inst.counts?.mods ?? 0} mods</span>
+                              <span>{inst.counts?.mods ?? '…'} mods</span>
                               <span>•</span>
-                              <span>{inst.counts?.shaders ?? 0} shaders</span>
+                              <span>{inst.counts?.shaders ?? '…'} shaders</span>
                               <span>•</span>
                               <span>{(inst.maxRamMb / 1024).toFixed(1)}G</span>
                             </div>
@@ -1100,19 +1140,19 @@ export const App: React.FC = () => {
                               }}
                             >
                               <div>
-                                <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.mods ?? 0}</div>
+                                <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.mods ?? '…'}</div>
                                 <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>Mods</div>
                               </div>
                               <div>
-                                <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.shaders ?? 0}</div>
+                                <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.shaders ?? '…'}</div>
                                 <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>Shaders</div>
                               </div>
                               <div>
-                                <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.resourcepacks ?? 0}</div>
+                                <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.resourcepacks ?? '…'}</div>
                                 <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>Textures</div>
                               </div>
                               <div>
-                                <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.datapacks ?? 0}</div>
+                                <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.datapacks ?? '…'}</div>
                                 <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>Datapacks</div>
                               </div>
                             </div>

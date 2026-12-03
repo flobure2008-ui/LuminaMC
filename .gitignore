@@ -6,6 +6,8 @@ node_modules/
 # Build & Release outputs
 dist/
 release/
+release-rust-preview/
+release-rust-preview-portable/
 out/
 build/
 
