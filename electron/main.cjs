@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -8,6 +8,7 @@ const http = require('http');
 const { execFile, spawn } = require('child_process');
 const AdmZip = require('adm-zip');
 const { resolveContainedPath } = require('./path-utils.cjs');
+const { readScreenshotPreviews } = require('./screenshot-gallery.cjs');
 
 // Fix Windows Chromium disk/GPU cache lock errors ("Unable to move the cache: Accès refusé (0x5)")
 // Preserve permanent userData path BEFORE redirecting volatile Chromium sessionData cache
@@ -1123,37 +1124,44 @@ ipcMain.handle('instance:getContent', async (_e, instanceId) => {
     }
   }
 
-  // Screenshots
-  const shotsDir = path.join(instDir, 'screenshots');
-  const screenshots = [];
-  if (fs.existsSync(shotsDir)) {
-    const files = fs
-      .readdirSync(shotsDir)
-      .filter((f) => /\.(png|jpg|jpeg)$/i.test(f))
-      .slice(0, 30);
-    for (const f of files) {
-      const p = path.join(shotsDir, f);
-      try {
-        const stat = fs.statSync(p);
-        const base64 = fs.readFileSync(p).toString('base64');
-        screenshots.push({
-          fileName: f,
-          path: p,
-          createdAt: stat.mtime.toISOString(),
-          dataUrl: `data:image/png;base64,${base64}`,
-        });
-      } catch {}
-    }
-  }
-
   return {
     mods: readFolderItems('mods', ['.jar', '.jar.disabled']),
     shaderpacks: readFolderItems('shaderpacks', ['.zip', '.zip.disabled']),
     resourcepacks: readFolderItems('resourcepacks', ['.zip', '.zip.disabled']),
     datapacks: readFolderItems('datapacks', ['.zip', '.zip.disabled']),
     worlds,
-    screenshots,
+    screenshots: [],
   };
+});
+
+ipcMain.handle('instance:getScreenshots', async (_e, instanceId) => {
+  const root = await fs.promises.realpath(getInstancesDir());
+  const instanceDir = resolveContainedPath(root, instanceId);
+  if (path.dirname(instanceDir) !== root) throw new Error('Instance invalide.');
+  let screenshotsDir;
+  try {
+    screenshotsDir = await fs.promises.realpath(path.join(instanceDir, 'screenshots'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+  if (screenshotsDir !== path.join(instanceDir, 'screenshots')) throw new Error('Dossier de captures invalide.');
+  return readScreenshotPreviews(screenshotsDir, async (file, size) => {
+    let preview;
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      try {
+        preview = await nativeImage.createThumbnailFromPath(file, size);
+      } catch {
+        // Some image handlers do not provide thumbnails; use Electron's decoder.
+      }
+    }
+    if (!preview || preview.isEmpty()) preview = nativeImage.createFromBuffer(await fs.promises.readFile(file));
+    if (preview.isEmpty()) return null;
+    const dimensions = preview.getSize();
+    const scale = Math.min(1, size.width / dimensions.width, size.height / dimensions.height);
+    if (scale < 1) preview = preview.resize({ width: Math.max(1, Math.floor(dimensions.width * scale)), quality: 'good' });
+    return preview.toJPEG(75);
+  });
 });
 
 ipcMain.handle('instance:toggleContent', async (_e, instanceId, folderType, fileName) => {
