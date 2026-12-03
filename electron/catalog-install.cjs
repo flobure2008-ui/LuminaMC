@@ -46,7 +46,7 @@ async function downloadModpackFiles(files, staging, { signal, onProgress, fetchI
       let failure;
       for (const url of downloads) {
         try {
-          await installDownload(url, target, { signal: activeSignal, sha1, size, fetchImpl });
+          await installDownload(url, target, { signal: activeSignal, sha1, size, fetchImpl, source: 'modpack' });
           return;
         } catch (error) {
           activeSignal.throwIfAborted();

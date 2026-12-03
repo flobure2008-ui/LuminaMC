@@ -5,14 +5,73 @@ const { createHash, randomUUID } = require('node:crypto');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
-async function installDownload(url, destination, { signal, sha1, sha256, sha512, size, onProgress, createOnly, fetchImpl = globalThis.fetch } = {}) {
+const GAME_SOURCES = new Set([
+  'https://piston-meta.mojang.com', 'https://piston-data.mojang.com',
+  'https://launchermeta.mojang.com', 'https://launcher.mojang.com',
+  'https://libraries.minecraft.net', 'https://resources.download.minecraft.net',
+  'https://meta.fabricmc.net', 'https://maven.fabricmc.net',
+  'https://meta.quiltmc.org', 'https://maven.quiltmc.org',
+  'https://maven.minecraftforge.net', 'https://maven.neoforged.net',
+  'https://repo.maven.apache.org', 'https://repo1.maven.org',
+]);
+const CATALOG_SOURCES = new Set([
+  'https://cdn.modrinth.com', 'https://edge.forgecdn.net',
+  'https://mediafilez.forgecdn.net', 'https://media.forgecdn.net',
+]);
+const MODPACK_SOURCES = new Set([
+  'https://cdn.modrinth.com', 'https://github.com',
+  'https://raw.githubusercontent.com', 'https://gitlab.com',
+]);
+const GITHUB_ASSET_SOURCES = new Set([
+  'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com',
+  'https://github-releases.githubusercontent.com',
+]);
+const redirectCodes = new Set([301, 302, 303, 307, 308]);
+
+function approvedDownload(value, source, redirect = false) {
+  const url = new URL(value);
+  let approved = false;
+  switch (source) {
+    case 'game': approved = GAME_SOURCES.has(url.origin); break;
+    case 'catalog': approved = CATALOG_SOURCES.has(url.origin); break;
+    case 'modpack':
+      approved = MODPACK_SOURCES.has(url.origin) || (redirect && GITHUB_ASSET_SOURCES.has(url.origin));
+      break;
+    case 'java':
+      approved = (url.origin === 'https://github.com' &&
+        /^\/adoptium\/temurin[0-9]+-binaries\/releases\/download\//i.test(url.pathname)) ||
+        (redirect && GITHUB_ASSET_SOURCES.has(url.origin));
+      break;
+  }
+  if (!approved || url.protocol !== 'https:' || url.username || url.password || url.port) {
+    throw new Error('Source de téléchargement non autorisée.');
+  }
+  return url.href;
+}
+
+async function fetchInstallerAsset(value, source, signal, fetchImpl) {
+  let target = approvedDownload(value, source);
+  for (let count = 0; count <= 4; count += 1) {
+    signal.throwIfAborted();
+    const response = await fetchImpl(target, { signal, redirect: 'manual' });
+    if (!redirectCodes.has(response.status)) return response;
+    const location = response.headers.get('location');
+    await response.body?.cancel().catch(() => {});
+    if (!location || count === 4) throw new Error('Redirection de téléchargement invalide.');
+    target = approvedDownload(new URL(location, target), source, true);
+  }
+  throw new Error('Redirection de téléchargement invalide.');
+}
+
+async function installDownload(url, destination, { signal, sha1, sha256, sha512, size, onProgress, createOnly, fetchImpl = globalThis.fetch, source = 'game' } = {}) {
   const requestSignal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(180000)]);
   requestSignal.throwIfAborted();
+  approvedDownload(url, source);
   const temp = destination + '.' + randomUUID() + '.part';
   await fs.mkdir(path.dirname(destination), { recursive: true });
   const handle = await fs.open(temp, 'wx');
   try {
-    const response = await fetchImpl(url, { signal: requestSignal });
+    const response = await fetchInstallerAsset(url, source, requestSignal, fetchImpl);
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => {});
       throw new Error(`Le téléchargement a échoué (HTTP ${response.status}).`);
@@ -80,7 +139,7 @@ async function runInstallPool(items, concurrency, signal, workerFn) {
 
 async function installManifest(url, signal) {
   const request = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
-  const response = await globalThis.fetch(url, { signal: request });
+  const response = await fetchInstallerAsset(url, 'game', request, globalThis.fetch);
   if (!response.ok || !response.body) {
     await response.body?.cancel().catch(() => {});
     throw new Error('Impossible de récupérer le catalogue Minecraft.');
