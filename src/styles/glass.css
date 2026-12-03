@@ -112,7 +112,6 @@ body,
   border-radius: 50%;
   filter: blur(95px);
   opacity: 0.42;
-  animation: floatOrb 22s ease-in-out infinite alternate;
 }
 
 .ambient-orb.orb-1 {
@@ -129,7 +128,6 @@ body,
   background: var(--accent-secondary);
   bottom: -150px;
   right: -80px;
-  animation-delay: -7s;
 }
 
 .ambient-orb.orb-3 {
@@ -139,7 +137,6 @@ body,
   top: 38%;
   left: 44%;
   opacity: 0.2;
-  animation-delay: -13s;
 }
 
 .ambient-grid {
@@ -149,18 +146,6 @@ body,
     linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
   background-size: 42px 42px;
   mask-image: radial-gradient(ellipse at center, black 35%, transparent 85%);
-}
-
-@keyframes floatOrb {
-  0% {
-    transform: translate(0, 0) scale(1);
-  }
-  50% {
-    transform: translate(45px, 30px) scale(1.08);
-  }
-  100% {
-    transform: translate(-25px, 50px) scale(0.95);
-  }
 }
 
 /* Custom TitleBar */
