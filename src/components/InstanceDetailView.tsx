@@ -32,6 +32,7 @@ import {
   McVersionItem,
   MinecraftInstance,
   ModLoader,
+  ScreenshotItem,
 } from '../types/launcher';
 import { launcherBridge } from '../services/bridge';
 
@@ -71,6 +72,9 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
   });
   const [loadingContent, setLoadingContent] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
+  const [gallery, setGallery] = useState<{ instanceId: string; shots: ScreenshotItem[]; error?: string } | null>(null);
+  const currentGallery = gallery?.instanceId === instance.id ? gallery : null;
+
 
   // Settings form state
   const [editName, setEditName] = useState(instance.name);
@@ -118,6 +122,21 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
     setEditJavaPath(instance.javaPath || '');
     setEditAccent(instance.accentColor || '#6366f1');
   }, [instance.id]);
+
+  useEffect(() => {
+    setGallery(null);
+    if (activeTab !== 'screenshots') return;
+    let active = true;
+    launcherBridge.getInstanceScreenshots(instance.id).then(
+      (shots) => {
+        if (active) setGallery({ instanceId: instance.id, shots });
+      },
+      () => {
+        if (active) setGallery({ instanceId: instance.id, shots: [], error: 'Impossible de charger les aperçus.' });
+      }
+    );
+    return () => { active = false; };
+  }, [activeTab, instance.id]);
 
   useEffect(() => {
     if (activeTab === 'settings') {
@@ -530,7 +549,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             className={`segmented-tab ${activeTab === 'screenshots' ? 'active' : ''}`}
             onClick={() => setActiveTab('screenshots')}
           >
-            <ImageIcon size={14} /> Captures ({content.screenshots.length})
+            <ImageIcon size={14} /> Captures
           </button>
           <button
             className={`segmented-tab ${activeTab === 'settings' ? 'active' : ''}`}
@@ -624,19 +643,27 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               <FolderOpen size={14} /> Ouvrir le dossier screenshots
             </button>
           </div>
-          {content.screenshots.length === 0 ? (
+          {!currentGallery ? (
+            <p role="status">Chargement des aperçus…</p>
+          ) : currentGallery.error ? (
+            <p role="alert">{currentGallery.error}</p>
+          ) : currentGallery.shots.length === 0 ? (
             <div className="glass-card" style={{ padding: 40, textAlign: 'center', color: 'var(--text-secondary)' }}>
               Aucune capture d’écran enregistrée dans cette instance (appuyez sur F2 en jeu).
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 14 }}>
-              {content.screenshots.map((shot) => (
+              {currentGallery.shots.map((shot) => (
                 <div key={shot.fileName} className="glass-card" style={{ overflow: 'hidden' }}>
-                  <img
-                    src={shot.dataUrl}
-                    alt={shot.fileName}
-                    style={{ width: '100%', height: 140, objectFit: 'cover', display: 'block' }}
-                  />
+                  {shot.dataUrl ? (
+                    <img
+                      src={shot.dataUrl}
+                      alt={shot.fileName}
+                      loading="lazy"
+                      decoding="async"
+                      style={{ width: '100%', height: 140, objectFit: 'cover', display: 'block' }}
+                    />
+                  ) : <p style={{ padding: 12 }}>Aperçu indisponible. Le fichier original est dans le dossier.</p>}
                   <div style={{ padding: '8px 12px', fontSize: 11.5, color: 'var(--text-secondary)' }} className="mono">
                     {shot.fileName}
                   </div>
