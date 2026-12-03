@@ -2,9 +2,11 @@ name: LuminaMC Security and QA
 
 on:
   push:
-    branches:
-      - '**'
+    branches: [main]
   pull_request:
+    branches: [main]
+  schedule:
+    - cron: '27 3 * * 2'
   workflow_dispatch:
 
 permissions:
@@ -12,67 +14,110 @@ permissions:
 
 jobs:
   quality-gates:
-    name: Quality gates (dependency audit and build)
+    name: Blue Team (dependency audit, tests and build)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Check out source
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 20
-          cache: npm
-
+          node-version: 22
+          package-manager-cache: false
       - name: Audit locked dependencies
         run: npm audit --audit-level=high
-
-      - name: Install dependencies
-        run: npm ci
-
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+      - name: Run existing security tests
+        run: node --test tests/*.test.cjs
       - name: Build application
-        run: npm run build
+        run: npm --ignore-scripts run build
 
   codeql:
-    name: CodeQL (JavaScript and TypeScript)
+    name: Red Team (CodeQL)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: read
       pull-requests: read
       security-events: write
     steps:
-      - name: Check out source
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@bf58c2ac1f8060aa73f1225f461c80391348076a # v4
         with:
           languages: javascript-typescript
           queries: security-extended
-
       - name: Analyze source
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@bf58c2ac1f8060aa73f1225f461c80391348076a # v4
 
   malware-scan:
-    name: Malware scan (ClamAV)
+    name: Red Team (ClamAV)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Check out source
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-
       - name: Install ClamAV and update signatures
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install --yes clamav clamav-freshclam
           sudo systemctl stop clamav-freshclam.service
-          sudo freshclam
+          sudo freshclam || (sleep 15 && sudo freshclam)
+      - name: Verify the scanner with clean and EICAR controls
+        shell: bash
+        run: |
+          controls="$(mktemp -d)"
+          trap 'rm -rf -- "$controls"' EXIT
+          printf '%s\n' 'LuminaMC clean scanner control' > "$controls/clean.txt"
+          # Standard harmless EICAR antivirus test string; never run or upload it.
+          printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}' '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$controls/eicar.txt"
+          clamscan --fail-if-cvd-older-than=3 -- "$controls/clean.txt"
+          result=0
+          clamscan --fail-if-cvd-older-than=3 -- "$controls/eicar.txt" || result=$?
+          if [[ "$result" != 1 ]]; then
+            echo "ClamAV detection control failed (exit $result)."
+            exit 1
+          fi
+          echo "ClamAV clean and detection controls passed."
+      - name: Scan every tracked repository file
+        shell: bash
+        run: |
+          git ls-files -z > "$RUNNER_TEMP/luminamc-scan-list"
+          mapfile -d '' -t tracked < "$RUNNER_TEMP/luminamc-scan-list"
+          (( ${#tracked[@]} > 0 ))
+          for path in "${tracked[@]}"; do
+            if [[ ! -f "$path" || -L "$path" ]]; then
+              echo "A tracked path is not a regular file; scan coverage is incomplete."
+              exit 1
+            fi
+          done
+          clamscan --infected --alert-exceeds-max=yes --fail-if-cvd-older-than=3 -- "${tracked[@]}" | tee "$RUNNER_TEMP/luminamc-clamav.log"
+          scanned="$(awk '/^Scanned files: [0-9]+$/ { print $3 }' "$RUNNER_TEMP/luminamc-clamav.log")"
+          if [[ "$scanned" != "${#tracked[@]}" ]]; then
+            echo "ClamAV did not report scanning every tracked file."
+            exit 1
+          fi
 
-      - name: Scan tracked repository files
-        run: git ls-files -z | xargs -0 --no-run-if-empty clamscan --infected --no-summary
+  security-verdict:
+    name: LuminaMC security verdict
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [quality-gates, codeql, malware-scan]
+    if: ${{ always() }}
+    env:
+      QA_RESULT: ${{ needs.quality-gates.result }}
+      CODEQL_RESULT: ${{ needs.codeql.result }}
+      MALWARE_RESULT: ${{ needs.malware-scan.result }}
+    steps:
+      - name: Require each security job to succeed
+        shell: bash
+        run: |
+          printf 'Blue Team: %s\nCodeQL: %s\nClamAV: %s\n' "$QA_RESULT" "$CODEQL_RESULT" "$MALWARE_RESULT"
+          [[ "$QA_RESULT" == success && "$CODEQL_RESULT" == success && "$MALWARE_RESULT" == success ]]
