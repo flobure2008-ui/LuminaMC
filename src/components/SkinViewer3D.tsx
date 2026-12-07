@@ -1,5 +1,5 @@
 import { tr } from '../i18n';
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as skinview3d from 'skinview3d';
 
 export type SkinAnimationType = 'idle' | 'walk' | 'run' | 'fly' | 'none';
@@ -84,6 +84,7 @@ export const SkinViewer3D: React.FC<SkinViewer3DProps> = ({
   height = 410,
   autoRotate = false,
 }) => {
+  const [skinError, setSkinError] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewerRef = useRef<skinview3d.SkinViewer | null>(null);
 
@@ -128,9 +129,14 @@ export const SkinViewer3D: React.FC<SkinViewer3DProps> = ({
     const modelType = variant === 'slim' ? 'slim' : 'default';
     const targetUrl = skinUrl || generateProceduralSkinDataUrl();
 
-    viewer.loadSkin(targetUrl, { model: modelType }).catch(() => {
-      viewer.loadSkin(generateProceduralSkinDataUrl(), { model: modelType });
+    let active = true;
+    setSkinError(false);
+    viewer.loadSkin(targetUrl, { model: modelType }).then(() => {
+      if (active) setSkinError(false);
+    }).catch(() => {
+      if (active) setSkinError(true);
     });
+    return () => { active = false; };
   }, [skinUrl, variant]);
 
   // Update cape
@@ -188,7 +194,8 @@ export const SkinViewer3D: React.FC<SkinViewer3DProps> = ({
       }}
       title={tr("Glisser pour pivoter le modèle 3D • Molette pour zoomer")}
     >
-      <canvas ref={canvasRef} />
+      <canvas ref={canvasRef} style={{ visibility: skinError ? 'hidden' : 'visible' }} />
+      {skinError && <p className="skin-preview-error" role="status">{tr("Impossible d’afficher ce skin. Vérifiez la connexion ou essayez un autre fichier.")}</p>}
     </div>
   );
 };

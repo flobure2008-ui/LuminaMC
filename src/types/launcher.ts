@@ -73,7 +73,7 @@ export interface WardrobeSkin {
 
 export interface LauncherSettings {
   language?: 'fr' | 'en';
-  interfaceStyle?: 'classic' | 'refined';
+  interfaceStyle?: 'classic' | 'refined' | 'modrinth';
   minRamMb: number;
   maxRamMb: number;
   width: number;
@@ -86,6 +86,12 @@ export interface LauncherSettings {
   concurrentDownloads: number;
   themeAccent: 'indigo' | 'cyan' | 'emerald' | 'rose' | 'violet';
   glassBlur: number;
+  glassOpacity?: number;
+  glassTint?: string;
+  animationSpeed?: number;
+  interfaceScale?: number;
+  interfaceDensity?: 'compact' | 'comfortable' | 'spacious';
+  highContrast?: boolean;
   animationsEnabled?: boolean;
   animationStyle?: 'glass' | 'fade' | 'rise' | 'slide' | 'scale' | 'soft' | 'spring' | 'drift' | 'reveal' | 'swift';
   backgroundStyle: 'aurora' | 'midnight' | 'nebula';

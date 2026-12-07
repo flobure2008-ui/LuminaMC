@@ -1,3 +1,4 @@
+import { CustomSelect } from './CustomSelect';
 import { tr } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Search, Terminal, Trash2 } from 'lucide-react';
@@ -79,7 +80,7 @@ export const ConsoleLogsView: React.FC<ConsoleLogsViewProps> = ({ logs, instance
             />
           </div>
 
-          <select
+          <CustomSelect
             className="glass-select"
             style={{ width: 210, paddingBlock: 7 }}
             value={filterInstance}
@@ -91,7 +92,7 @@ export const ConsoleLogsView: React.FC<ConsoleLogsViewProps> = ({ logs, instance
                 {i.name}
               </option>
             ))}
-          </select>
+          </CustomSelect>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

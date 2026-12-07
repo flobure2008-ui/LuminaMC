@@ -324,6 +324,7 @@ async function trustedLoader(instance, selected, fetchImpl, signal) {
 async function repairInstance({ root, instance, signal = new AbortController().signal, fetchImpl = globalThis.fetch, resolveLibraryArtifacts, onProgress = () => {} }) {
   const result = { status: 'failed', verified: 0, repaired: 0, unverified: 0, failed: 0, issues: [] };
   const nativeArchives = [];
+  const jnaArchives = [];
   let stage = 'metadata';
   let completed = 0;
   let total = 0;
@@ -392,7 +393,9 @@ async function repairInstance({ root, instance, signal = new AbortController().s
           const url = download && Object.hasOwn(download, 'url') && !download.url ? null : art.url;
           try {
             const entry = item('libraries/' + art.relPath, download, url, Boolean(loader));
-            entry.native = art.isNative === true;
+            // The Windows launcher targets x64. Other architectures can contain DLLs
+            // with identical names but different contents; never extract them here.
+            entry.native = art.isNative === true && !/natives-windows-(?:arm64|x86)(?:[.@/-]|$)/i.test(art.relPath);
             if (!url && installerJar) entry.embedded = installerJar.getEntry('maven/' + art.relPath);
             add(entry);
           }
@@ -473,8 +476,18 @@ async function repairInstance({ root, instance, signal = new AbortController().s
             : entry.sidecar && entry.url ? await sidecarHash(entry.url, fetchImpl, signal) : null);
           if (!expected) issue('unverified', 'missingHash', entry.rel);
           else {
-            reportMatch(await repairBinary(root, entry, expected, fetchImpl, signal, embedded));
+            let replaced;
+            try {
+              replaced = await repairBinary(root, entry, expected, fetchImpl, signal, embedded);
+            } catch (error) {
+              // Retry a transient network failure once; integrity and filesystem
+              // failures must still be reported without bypassing verification.
+              if (error.code !== 'network' || signal.aborted) throw error;
+              replaced = await repairBinary(root, entry, expected, fetchImpl, signal, embedded);
+            }
+            reportMatch(replaced);
             if (entry.native) nativeArchives.push({ entry, expected });
+            if (/^libraries\/net\/java\/dev\/jna\/jna\/[^/]+\/jna-[^/]+\.jar$/i.test(entry.rel)) jnaArchives.push({ entry, expected });
           }
         } catch (error) {
           if (!signal.aborted) issue('failed', errorCode(error), entry.rel);
@@ -495,7 +508,18 @@ async function repairInstance({ root, instance, signal = new AbortController().s
       progress(true);
       const nativeFiles = new Map();
       const ambiguous = new Set();
+      const jnaDigests = new Set();
       let extractedBytes = 0;
+      for (const { entry, expected } of jnaArchives) {
+        try {
+          const target = await cachePath(root, entry.rel, false);
+          if ((await io.stat(target)).size > MAX_BINARY) continue;
+          const archive = await io.readFile(target, { signal });
+          if (!bytesMatch(archive, expected)) continue;
+          const dll = new AdmZip(archive).getEntry('com/sun/jna/win32-x86-64/jnidispatch.dll');
+          if (dll) jnaDigests.add(crypto.createHash('sha256').update(readEmbedded(dll)).digest('hex'));
+        } catch (error) { signal.throwIfAborted(); }
+      }
       for (const { entry, expected } of nativeArchives.sort((a, b) => a.entry.rel.localeCompare(b.entry.rel))) {
         signal.throwIfAborted();
         try {
@@ -550,7 +574,20 @@ async function repairInstance({ root, instance, signal = new AbortController().s
           const files = await io.readdir(path.dirname(target), { withFileTypes: true });
           for (const file of files) {
             const key = file.name.toLowerCase();
-            if (key.endsWith('.dll') && !nativeFiles.has(key) && !ambiguous.has(key)) issue('unverified', 'unknownNative', directory + file.name);
+            if (key.endsWith('.dll') && !nativeFiles.has(key) && !ambiguous.has(key)) {
+              const rel = directory + file.name;
+              let verifiedJna = false;
+              if (/^jna[0-9]+\.dll$/i.test(file.name) && jnaDigests.size) {
+                const candidate = await cachePath(root, rel, false);
+                const stat = await io.lstat(candidate);
+                if (stat.size <= MAX_BINARY) {
+                  const bytes = await io.readFile(candidate, { signal });
+                  verifiedJna = jnaDigests.has(crypto.createHash('sha256').update(bytes).digest('hex'));
+                }
+              }
+              if (verifiedJna) result.verified += 1;
+              else issue('unverified', 'unknownNative', rel);
+            }
           }
         } catch (error) {
           if (error.code !== 'ENOENT') issue('failed', errorCode(error), directory);

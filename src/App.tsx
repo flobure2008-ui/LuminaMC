@@ -196,8 +196,12 @@ export const App: React.FC = () => {
 
   // Apply dynamic glass blur CSS variable
   useEffect(() => {
-    document.documentElement.style.setProperty('--glass-blur', `${settings.glassBlur || 24}px`);
-  }, [settings.glassBlur]);
+    const blur = Math.max(8, Math.min(42, settings.glassBlur ?? 24));
+    document.documentElement.style.setProperty('--glass-blur', `${blur}px`);
+    document.documentElement.style.setProperty('--glass-surface-opacity', String(Math.max(0.3, Math.min(1, (settings.glassOpacity ?? 77) / 100))));
+    document.documentElement.style.setProperty('--glass-tint', /^#[0-9a-f]{6}$/i.test(settings.glassTint || '') ? settings.glassTint! : '#0f1420');
+    document.documentElement.style.setProperty('--motion-speed', String(Math.max(0.5, Math.min(2, settings.animationSpeed ?? 1))));
+  }, [settings.glassBlur, settings.glassOpacity, settings.glassTint, settings.animationSpeed]);
 
   const activeAccount = accounts.find((a) => a.id === activeAccountId) || accounts[0] || null;
   const activeInstance =
@@ -280,7 +284,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="app-shell" data-animation={settings.animationStyle || 'rise'} data-interface={settings.interfaceStyle === 'refined' ? 'refined' : 'classic'} data-accent={settings.themeAccent || 'indigo'} data-motion={settings.animationsEnabled === false ? 'reduced' : 'full'}>
+    <div className="app-shell" style={{ zoom: Math.max(0.85, Math.min(1.2, (settings.interfaceScale ?? 100) / 100)) }} data-density={settings.interfaceDensity || 'comfortable'} data-contrast={settings.highContrast ? 'high' : 'normal'} data-animation={settings.animationStyle || 'rise'} data-interface={settings.interfaceStyle === 'modrinth' ? 'modrinth' : settings.interfaceStyle === 'refined' ? 'refined' : 'classic'} data-accent={settings.themeAccent || 'indigo'} data-motion={settings.animationsEnabled === false ? 'reduced' : 'full'}>
       {/* Ambient Glassmorphism Aurora Background */}
       <div className="ambient-canvas">
         <div className="ambient-orb orb-1" />

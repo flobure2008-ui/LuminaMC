@@ -1,7 +1,25 @@
 const path = require('path');
 
+let rustPathCore;
+try {
+  rustPathCore = require('../native/luminamc_core.node');
+} catch {
+  // Source/dev runs can use the JS implementation until the Rust addon is built.
+}
+
 /** Resolve an untrusted relative path and ensure it stays inside its root. */
 function resolveContainedPath(root, untrustedPath) {
+  if (rustPathCore) {
+    try {
+      return rustPathCore.resolveContainedPathNative(path.resolve(root), untrustedPath);
+    } catch (error) {
+      const code = error?.message;
+      if (code === 'invalid_path') throw new Error('Chemin de fichier invalide.');
+      if (code === 'absolute_path') throw new Error('Un chemin absolu est interdit.');
+      if (code === 'path_escape') throw new Error('Le chemin sort du dossier autorisé.');
+      throw error;
+    }
+  }
   if (typeof untrustedPath !== 'string' || untrustedPath.length === 0 || untrustedPath.includes('\0')) {
     throw new Error('Chemin de fichier invalide.');
   }

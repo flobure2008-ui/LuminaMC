@@ -1,3 +1,4 @@
+import { CustomSelect } from './CustomSelect';
 import { localizeAppMessage, tr } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import {
@@ -201,7 +202,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
         {category !== 'modpack' && instances.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>{tr("Installer dans :")}</span>
-            <select
+            <CustomSelect
               className="glass-select"
               style={{ width: 'auto', minWidth: 220, padding: '7px 12px', fontSize: 13 }}
               value={targetInstance?.id || ''}
@@ -212,7 +213,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
                   {inst.name} ({inst.mcVersion} • {inst.loader.toUpperCase()})
                 </option>
               ))}
-            </select>
+            </CustomSelect>
           </div>
         )}
       </div>
@@ -249,7 +250,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
           </button>
         )}
 
-        <select
+        <CustomSelect
           className="glass-select"
           style={{ width: 190, height: 42 }}
           value={sort}
@@ -259,7 +260,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
           <option value="relevance">{tr("Trier : Pertinence")}</option>
           <option value="updated">{tr("Trier : Mis à jour")}</option>
           <option value="newest">{tr("Trier : Plus récents")}</option>
-        </select>
+        </CustomSelect>
 
         <button className="btn btn-glass" style={{ height: 42, padding: '0 14px' }} onClick={performSearch}>
           <RefreshCw size={15} />

@@ -122,6 +122,19 @@ test('wrong checksum and failed downloads do not overwrite existing files or pub
   await f.noStaging();
 });
 
+test('retries a transient network failure before repairing the missing client', { timeout: 5000 }, async t => {
+  const f = await setup(t);
+  let attempts = 0;
+  f.overrides.set(clientUrl, () => ++attempts === 1
+    ? new Response(null, { status: 503 })
+    : new Response(f.client));
+  const result = await f.run();
+  assert.equal(result.status, 'verified');
+  assert.equal(attempts, 2);
+  assert.deepEqual(await fs.readFile(path.join(f.root, 'versions', version, version + '.jar')), f.client);
+  await f.noStaging();
+});
+
 test('cancellation during streaming closes and deletes staged data', { timeout: 5000 }, async t => {
   const f = await setup(t);
   const controller = new AbortController();
@@ -247,18 +260,54 @@ test('verifies extracted DLLs against a checksummed Windows native archive', { t
   versionJson.libraries.push({ name: 'testing:native:1.0', downloads: { artifact: {
     path: 'testing/natives-windows.jar', url: nativeUrl, isNative: true, size: source.length, sha1: sha(source),
   } } });
+  const jna = new AdmZip();
+  jna.addFile('com/sun/jna/win32-x86-64/jnidispatch.dll', bytes('verified jna'));
+  const jnaSource = jna.toBuffer();
+  const jnaUrl = 'https://libraries.minecraft.net/net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar';
+  versionJson.libraries.push({ downloads: { artifact: {
+    path: 'net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar', url: jnaUrl, size: jnaSource.length, sha1: sha(jnaSource),
+  } } });
   const manifest = bytes(versionJson);
   f.served.set(verUrl, manifest);
   f.served.set(MANIFEST_URL, bytes({ versions: [{ id: version, url: verUrl, sha1: sha(manifest) }] }));
   f.served.set(nativeUrl, source);
+  f.served.set(jnaUrl, jnaSource);
   await f.write(f.root, 'natives/' + version + '/native-fixture.dll', bytes('bad DLL'));
+  await f.write(f.root, 'natives/' + version + '/jna123.dll', bytes('verified jna'));
+  await f.write(f.root, 'natives/' + version + '/jna456.dll', bytes('unexpected jna'));
   await f.write(f.root, 'natives/' + version + '/other.dll', bytes('unknown DLL preserved'));
   const result = await f.run();
   assert.equal(result.status, 'incomplete');
-  assert.deepEqual(result.issues.map(issue => issue.code), ['unknownNative']);
+  assert.deepEqual(result.issues.map(issue => issue.code), ['unknownNative', 'unknownNative']);
+  assert.ok(result.issues.some(issue => issue.target.endsWith('jna456.dll')));
+  assert.ok(!result.issues.some(issue => issue.target.endsWith('jna123.dll')));
   assert.deepEqual(await fs.readFile(path.join(f.root, 'natives', version, 'native-fixture.dll')), dll);
   assert.deepEqual(await fs.readFile(path.join(f.root, 'natives', version, 'java', 'native-fixture.dll')), dll);
   assert.deepEqual(await fs.readFile(path.join(f.root, 'natives', version, 'other.dll')), bytes('unknown DLL preserved'));
   await f.safeUserData();
   await f.noStaging();
+});
+
+test('repair extracts x64 natives without confusing them with x86 or ARM archives', { timeout: 5000 }, async t => {
+  const f = await setup(t);
+  const versionJson = JSON.parse(f.served.get(verUrl));
+  for (const [suffix, content] of [['', 'x64'], ['-x86', 'x86'], ['-arm64', 'arm64']]) {
+    const archive = new AdmZip();
+    archive.addFile('native-fixture.dll', bytes(content));
+    const data = archive.toBuffer();
+    const name = 'natives-windows' + suffix + '.jar';
+    const url = 'https://libraries.minecraft.net/testing/' + name;
+    versionJson.libraries.push({ downloads: { artifact: {
+      path: 'testing/' + name, url, isNative: true, size: data.length, sha1: sha(data),
+    } } });
+    f.served.set(url, data);
+  }
+  const manifest = bytes(versionJson);
+  f.served.set(verUrl, manifest);
+  f.served.set(MANIFEST_URL, bytes({ versions: [{ id: version, url: verUrl, sha1: sha(manifest) }] }));
+  const result = await f.run();
+  assert.equal(result.status, 'verified');
+  assert.deepEqual(await fs.readFile(path.join(f.root, 'natives', version, 'native-fixture.dll')), bytes('x64'));
+  assert.ok(!result.issues.some(issue => issue.code === 'conflictingMetadata'));
+  await f.safeUserData();
 });

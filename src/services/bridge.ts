@@ -30,9 +30,24 @@ const DEFAULT_ALEX_SKIN =
 export const isElectron = () => Boolean(window.luminaAPI);
 
 const browserInterfaceStyle = (): LauncherSettings['interfaceStyle'] => {
-  try { return localStorage.getItem('luminamc-interface-style') === 'refined' ? 'refined' : 'classic'; }
+  try { const style = localStorage.getItem('luminamc-interface-style'); return style === 'refined' || style === 'modrinth' ? style : 'classic'; }
   catch { return 'classic'; }
 };
+
+const previewSettingsKey = 'luminamc-preview-settings';
+const previewPreferenceKeys = [
+  'interfaceStyle', 'animationStyle', 'animationsEnabled', 'themeAccent', 'glassBlur', 'glassOpacity', 'glassTint', 'animationSpeed', 'interfaceScale', 'interfaceDensity', 'highContrast',
+  'backgroundStyle', 'minRamMb', 'maxRamMb', 'width', 'height', 'fullscreen',
+  'javaPath', 'jvmArgs', 'closeLauncherOnPlay', 'concurrentDownloads',
+] as const;
+function readPreviewSettings(): Partial<LauncherSettings> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(previewSettingsKey) || '{}');
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+    return Object.fromEntries(previewPreferenceKeys.filter((key) => Object.hasOwn(saved, key))
+      .map((key) => [key, (saved as Record<string, unknown>)[key]])) as Partial<LauncherSettings>;
+  } catch { return {}; }
+}
 
 // Browser fallback state when previewed outside Electron
 const browserState: {
@@ -60,6 +75,7 @@ const browserState: {
     glassBlur: 24,
     backgroundStyle: 'aurora' as const,
     dataPath: 'C:/Users/AppData/Roaming/LuminaMC/LuminaData',
+    ...readPreviewSettings(),
   },
   accounts: [
     {
@@ -196,6 +212,8 @@ export const launcherBridge = {
       try { localStorage.setItem('luminamc-animation-style', settings.animationStyle); } catch { /* Preview storage can be unavailable. */ }
     }
     browserState.settings = { ...browserState.settings, ...settings };
+    const persisted = Object.fromEntries(previewPreferenceKeys.map((key) => [key, browserState.settings[key]]));
+    localStorage.setItem(previewSettingsKey, JSON.stringify(persisted));
     return browserState.settings;
   },
 
@@ -261,13 +279,7 @@ export const launcherBridge = {
   // Skins
   fetchPlayerSkin: async (username: string) => {
     if (window.luminaAPI) return await window.luminaAPI.fetchPlayerSkin(username);
-    return {
-      username,
-      uuid: '069a79f444e94726a5befca90e38aaf5',
-      skinUrl: DEFAULT_STEVE_SKIN,
-      capeUrl: null,
-      variant: 'classic' as const,
-    };
+    throw new Error('La recherche de skins est disponible dans l’application de bureau.');
   },
 
   importSkinFile: async () => {

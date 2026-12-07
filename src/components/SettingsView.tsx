@@ -1,3 +1,5 @@
+import { GlassTintPicker } from './GlassTintPicker';
+import { CustomSelect } from './CustomSelect';
 import { localizeAppMessage, tr, useLocale } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -16,10 +18,13 @@ import {
   Sparkles,
   Layers,
   Play,
+  Settings,
+  Accessibility,
 } from 'lucide-react';
 import { JavaProgressEvent, JavaRuntimeInfo, LauncherSettings } from '../types/launcher';
 import { useAppUpdates } from '../AppUpdates';
 import { launcherBridge } from '../services/bridge';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface SettingsViewProps {
   settings: LauncherSettings;
@@ -49,14 +54,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSettingsUpdated,
 }) => {
   const { language, setLanguage, saveError } = useLocale();
-  const [section, setSection] = useState<'general' | 'appearance' | 'java'>('appearance');
+  const [section, setSection] = useState<'general' | 'appearance' | 'animations' | 'accessibility' | 'java'>('appearance');
   const [form, setForm] = useState<LauncherSettings>(settings);
-  const blurSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingBlur = useRef<number | null>(null);
+  const [appearanceDraft, setAppearanceDraft] = useState(settings);
+  const [appearanceError, setAppearanceError] = useState(false);
+  const [applyingAppearance, setApplyingAppearance] = useState(false);
   const [javaRuntimes, setJavaRuntimes] = useState<JavaRuntimeInfo[]>([]);
   const [detectingJava, setDetectingJava] = useState(false);
   const [installingMajor, setInstallingMajor] = useState<number | null>(null);
   const [savedToast, setSavedToast] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [animationMenuOpen, setAnimationMenuOpen] = useState(false);
   const animationMenuRef = useRef<HTMLDivElement>(null);
   const animationTriggerRef = useRef<HTMLButtonElement>(null);
@@ -68,6 +75,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     setForm(settings);
+    setAppearanceDraft(settings);
   }, [settings]);
 
   useEffect(() => {
@@ -80,25 +88,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [animationMenuOpen]);
 
   useEffect(() => {
-    if (section !== 'appearance' || form.animationsEnabled === false) setAnimationMenuOpen(false);
+    if (section !== 'animations' || form.animationsEnabled === false) setAnimationMenuOpen(false);
   }, [section, form.animationsEnabled]);
 
-  useEffect(() => () => {
-    if (blurSaveTimer.current) clearTimeout(blurSaveTimer.current);
-    if (pendingBlur.current !== null) void launcherBridge.saveSettings({ glassBlur: pendingBlur.current });
-  }, []);
-
-  const handleBlurChange = (value: number) => {
-    setForm((current) => ({ ...current, glassBlur: value }));
-    pendingBlur.current = value;
-    document.documentElement.style.setProperty('--glass-blur', `${value}px`);
-    if (blurSaveTimer.current) clearTimeout(blurSaveTimer.current);
-    blurSaveTimer.current = setTimeout(async () => {
-      blurSaveTimer.current = null;
-      pendingBlur.current = null;
-      const saved = await launcherBridge.saveSettings({ glassBlur: value });
+  const appearanceKeys = ['interfaceStyle', 'themeAccent', 'glassBlur', 'glassOpacity', 'glassTint'] as const;
+  const appearanceChanged = appearanceKeys.some((key) => appearanceDraft[key] !== settings[key]);
+  const updateAppearance = (patch: Partial<LauncherSettings>) => {
+    setAppearanceError(false);
+    setAppearanceDraft((current) => ({ ...current, ...patch }));
+  };
+  const applyAppearance = async () => {
+    setApplyingAppearance(true);
+    setAppearanceError(false);
+    try {
+      const saved = await launcherBridge.saveSettings({
+        interfaceStyle: appearanceDraft.interfaceStyle, themeAccent: appearanceDraft.themeAccent,
+        glassBlur: appearanceDraft.glassBlur, glassOpacity: appearanceDraft.glassOpacity,
+        glassTint: appearanceDraft.glassTint,
+      });
       onSettingsUpdated(saved);
-    }, 250);
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 2200);
+    } catch {
+      setAppearanceError(true);
+    } finally {
+      setApplyingAppearance(false);
+    }
   };
 
   const handleDetectJava = async () => {
@@ -137,12 +152,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setTimeout(() => setSavedToast(false), 2200);
   };
 
+  const resetAppearance = async () => {
+    setConfirmReset(false);
+    const defaults: Partial<LauncherSettings> = {
+      interfaceStyle: 'classic', themeAccent: 'indigo', glassBlur: 24,
+      glassOpacity: 77, glassTint: '#0f1420', animationsEnabled: true,
+      animationStyle: 'rise', animationSpeed: 1, backgroundStyle: 'aurora',
+      interfaceScale: 100, interfaceDensity: 'comfortable', highContrast: false,
+    };
+    const saved = await launcherBridge.saveSettings(defaults);
+    setForm((current) => ({ ...current, ...defaults }));
+    onSettingsUpdated(saved);
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 2200);
+  };
+
   return (
     <div className="settings-layout">
-      <div><h1 className="settings-title heading-font">{tr("Paramètres")}</h1><p className="settings-subtitle">{tr("Personnalisez votre expérience LuminaMC")}</p></div>
+      {confirmReset && <ConfirmDialog title={tr("Rétablir l’apparence par défaut")} message={tr("Rétablir l’apparence par défaut ? Les couleurs, le style, le verre et les animations personnalisés seront remplacés. Les autres paramètres ne seront pas modifiés.")} confirmLabel={tr("Rétablir")} danger holdToUnlock onCancel={() => setConfirmReset(false)} onConfirm={() => void resetAppearance()} />}
+      <div className="settings-overview"><h1 className="settings-title heading-font">{tr("Paramètres")}</h1><p className="settings-subtitle">{tr("Personnalisez votre expérience LuminaMC")}</p></div>
       <nav className="settings-tabs" aria-label={tr("Sections des paramètres")}>
-        {([['general', tr("Général")], ['appearance', tr("Personnalisation")], ['java', tr("Java & mises à jour")]] as const).map(([id, label]) => (
-          <button key={id} type="button" className={`settings-tab ${section === id ? 'active' : ''}`} aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}>{label}</button>
+        {([['general', tr("Général"), Settings], ['appearance', tr("Apparence"), Palette], ['animations', tr("Animations"), Play], ['accessibility', tr("Accessibilité"), Accessibility], ['java', tr("Java & mises à jour"), Coffee]] as const).map(([id, label, Icon]) => (
+          <button key={id} type="button" className={`settings-tab ${section === id ? 'active' : ''}`} aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}><Icon size={17} aria-hidden="true" />{label}</button>
         ))}
       </nav>
       <div className="settings-panel" hidden={section !== 'java'}>
@@ -192,17 +223,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       </div>
-      <div className="settings-panel personalisation-panel" hidden={section !== 'appearance'}>
+      <div className="settings-panel personalisation-panel" hidden={section !== 'appearance' && section !== 'animations'} data-settings-section={section}>
       <div className="personalisation-layout">
-      <nav className="personalisation-nav" aria-label={tr("Personnalisation")}>
-        <strong>{tr("Personnalisation")}</strong>
-        <a href="#interface-style-heading"><Layers size={16} />{tr("Style")}</a>
-        <a href="#appearance-heading"><Palette size={16} />{tr("Couleurs et verre")}</a>
-        <a href="#animation-heading"><Play size={16} />{tr("Animations")}</a>
-      </nav>
       <div className="personalisation-content">
-      <header className="personalisation-header"><h2 className="heading-font">{tr("Style et apparence")}</h2><p>{tr("Personnalisez le style, les couleurs et les animations du lanceur.")}</p></header>
-      <section className="interface-choice personalisation-section" aria-labelledby="interface-style-heading">
+      <header className="personalisation-header"><h2 className="heading-font">{section === 'animations' ? tr("Animations") : tr("Apparence")}</h2><p>{section === 'animations' ? tr("Configurez les mouvements de l’interface.") : tr("Personnalisez le style, les couleurs et les animations du lanceur.")}</p><button type="button" className="btn btn-danger appearance-reset" onClick={() => setConfirmReset(true)}><RefreshCw size={14} />{tr("Rétablir l’apparence par défaut")}</button></header>
+      <section className="personalisation-section appearance-only" aria-label={tr("Thèmes prédéfinis")}>
+        <h3>{tr("Thèmes prédéfinis")}</h3>
+        <div className="preset-options">
+          {([
+            ['Verre sombre', { interfaceStyle: 'classic', themeAccent: 'indigo', glassTint: '#0f1420', glassOpacity: 77, glassBlur: 24 }],
+            ['Minimal', { interfaceStyle: 'refined', themeAccent: 'cyan', glassTint: '#141923', glassOpacity: 95, glassBlur: 12 }],
+            ['Minecraft vert', { interfaceStyle: 'modrinth', themeAccent: 'emerald', glassTint: '#102019', glassOpacity: 90, glassBlur: 18 }],
+          ] as const).map(([label, preset]) => <button key={label} type="button" className="preset-card" aria-pressed={appearanceDraft.interfaceStyle === preset.interfaceStyle && appearanceDraft.glassTint === preset.glassTint && appearanceDraft.themeAccent === preset.themeAccent} onClick={() => updateAppearance(preset)}><span className={`preset-art preset-${preset.interfaceStyle}`} aria-hidden="true"><i /><i /></span><strong>{tr(label)}</strong><small>{tr(label === 'Verre sombre' ? 'Moderne et translucide' : label === 'Minimal' ? 'Sobre et épuré' : 'Inspiré de Minecraft')}</small></button>)}
+        </div>
+      </section>
+      <section className="interface-choice personalisation-section appearance-only" aria-labelledby="interface-style-heading">
         <div>
           <h3 id="interface-style-heading" className="heading-font">{tr("Style de l’interface")}</h3>
           <p>{tr("Choisissez l’apparence du lanceur. Vous pouvez la modifier à tout moment.")}</p>
@@ -211,17 +246,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {([
             ['classic', tr("Classique"), tr("L’apparence actuelle de LuminaMC.")],
             ['refined', tr("Épuré"), tr("Une interface plus calme et plus lisible.")],
+            ['modrinth', tr("Modrinth"), tr("Une interface compacte inspirée du lanceur Modrinth.")],
           ] as const).map(([id, label, description]) => (
-            <button key={id} type="button" className="interface-choice-option" aria-pressed={(form.interfaceStyle || 'classic') === id} onClick={() => handleSave(undefined, { interfaceStyle: id })}>
+            <button key={id} type="button" className="interface-choice-option" aria-pressed={(appearanceDraft.interfaceStyle || 'classic') === id} onClick={() => updateAppearance({ interfaceStyle: id })}>
               <span className={`interface-choice-preview preview-${id}`} aria-hidden="true"><i /><span><i /><i /><i /></span></span>
               <span className="interface-choice-copy"><strong>{label}</strong><small>{description}</small></span>
-              {(form.interfaceStyle || 'classic') === id && <Check className="interface-choice-check" size={17} aria-hidden="true" />}
+              {(appearanceDraft.interfaceStyle || 'classic') === id && <Check className="interface-choice-check" size={17} aria-hidden="true" />}
             </button>
           ))}
         </div>
       </section>
+      <section className="appearance-live-preview appearance-only" aria-label={tr("Aperçu en direct")}>
+        <div className="appearance-preview-heading"><div><h3>{tr("Aperçu en direct")}</h3><p>{tr("Essayez vos choix avant de les appliquer.")}</p></div><span>{tr("Aperçu")}</span></div>
+        <div className="appearance-preview-scene" style={{ '--preview-accent': ACCENT_THEMES.find((theme) => theme.id === appearanceDraft.themeAccent)?.color || '#6366f1', '--preview-tint': appearanceDraft.glassTint || '#0f1420', '--preview-opacity': (appearanceDraft.glassOpacity ?? 77) / 100, '--preview-blur': `${appearanceDraft.glassBlur ?? 24}px` } as React.CSSProperties}>
+          <div className={`appearance-preview-window preview-layout-${appearanceDraft.interfaceStyle || 'classic'}`} aria-hidden="true"><div className="appearance-preview-sidebar"><b>LuminaMC</b><i /><i /><i /></div><div className="appearance-preview-main"><span>{tr("Accueil")}</span><div className="appearance-preview-card"><strong>Minecraft</strong><small>1.21.1</small><i /></div><div className="appearance-preview-lines"><i /><i /></div></div></div>
+        </div>
+        <div className="appearance-preview-actions"><span role="status">{appearanceError ? tr("Impossible d’enregistrer l’apparence.") : appearanceChanged ? tr("Modifications non appliquées") : tr("Apparence actuelle")}</span><div><button type="button" className="btn btn-glass" disabled={!appearanceChanged || applyingAppearance} onClick={() => { setAppearanceDraft(settings); setAppearanceError(false); }}>{tr("Annuler")}</button><button type="button" className="btn btn-primary" disabled={!appearanceChanged || applyingAppearance} onClick={() => void applyAppearance()}>{tr("Appliquer")}</button></div></div>
+      </section>
       {/* Glassmorphism & Minimalist Design Customizer */}
-      <div className="personalisation-section personalisation-appearance" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="personalisation-section personalisation-appearance appearance-only" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Palette size={20} color="var(--accent-secondary)" />
@@ -241,12 +284,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>{tr("Couleur d’accent")}</label>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               {ACCENT_THEMES.map((t) => {
-                const active = form.themeAccent === t.id;
+                const active = appearanceDraft.themeAccent === t.id;
                 return (
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => handleSave(undefined, { themeAccent: t.id })}
+                    onClick={() => updateAppearance({ themeAccent: t.id })}
                     className="btn btn-glass"
                     style={{
                       borderColor: active ? t.color : undefined,
@@ -272,7 +315,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
               <span style={{ fontSize: 12.5, fontWeight: 600 }}>{tr("Intensité du verre")}</span>
               <span className="mono" style={{ color: 'var(--accent-secondary)', fontSize: 12 }}>
-                {form.glassBlur || 24}px
+                {appearanceDraft.glassBlur || 24}px
               </span>
             </div>
             <input
@@ -281,16 +324,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               min={8}
               max={42}
               step={1}
-              value={form.glassBlur || 24}
-              onChange={(e) => handleBlurChange(Number(e.target.value))}
+              value={appearanceDraft.glassBlur || 24}
+              onChange={(e) => updateAppearance({ glassBlur: Number(e.target.value) })}
               style={{ width: '100%', accentColor: 'var(--accent-primary)' }}
             />
+            <label className="appearance-control">{tr("Opacité du verre")} <span>{appearanceDraft.glassOpacity ?? 77}%</span>
+              <input type="range" min={30} max={100} value={appearanceDraft.glassOpacity ?? 77} onChange={(e) => updateAppearance({ glassOpacity: Number(e.target.value) })} />
+            </label>
+            <GlassTintPicker value={appearanceDraft.glassTint ?? '#0f1420'} onChange={(glassTint) => updateAppearance({ glassTint })} />
           </div>
         </div>
       </div>
 
-      <section className="settings-animation personalisation-section" aria-labelledby="animation-heading">
-        <div className="settings-motion"><div><strong id="animation-heading">{tr("Animations fluides")}</strong><p>{tr("Activez les transitions dans le lanceur")}</p></div><button type="button" className={`glass-switch ${form.animationsEnabled !== false ? 'checked' : ''}`} role="switch" aria-label={tr("Animations fluides")} aria-checked={form.animationsEnabled !== false} onClick={() => handleSave(undefined, { animationsEnabled: form.animationsEnabled === false })}><span className="glass-switch-thumb" /></button></div>
+      <div className="settings-animation animation-page" aria-labelledby="animation-heading">
+        <section className="animation-card"><div className="animation-card-title"><RefreshCw size={18} aria-hidden="true" /><div><h3 id="animation-heading">{tr("Animations générales")}</h3><p>{tr("Activez ou désactivez les animations de l’interface.")}</p></div></div><div className="settings-motion"><div><strong>{tr("Animations fluides")}</strong><p>{tr("Activez les transitions dans le lanceur")}</p></div><button type="button" className={`glass-switch ${form.animationsEnabled !== false ? 'checked' : ''}`} role="switch" aria-label={tr("Animations fluides")} aria-checked={form.animationsEnabled !== false} onClick={() => handleSave(undefined, { animationsEnabled: form.animationsEnabled === false })}><span className="glass-switch-thumb" /></button></div></section>
+        <section className="animation-card"><div className="animation-card-title"><Sparkles size={18} aria-hidden="true" /><div><h3>{tr("Style d’animation")}</h3><p>{tr("Choisissez la transition qui vous convient.")}</p></div></div>
+        <div className="animation-presets" role="group" aria-label={tr("Styles d’animation suggérés")}>
+          {([['glass', 'Fluide', 'Transitions douces'], ['spring', 'Dynamique', 'Plus réactif'], ['soft', 'Subtil', 'Discret et léger']] as const).map(([id, label, description]) => <button key={id} type="button" className="animation-preset" aria-pressed={(form.animationStyle || 'rise') === id} disabled={form.animationsEnabled === false} onClick={() => void handleSave(undefined, { animationStyle: id })}><span className="animation-preset-mark" aria-hidden="true">{id === 'glass' ? '⌁' : id === 'spring' ? '››' : '□'}</span><strong>{tr(label)}</strong><small>{tr(description)}</small></button>)}
+        </div>
         <div className="animation-options-heading"><span id="animation-style-label">{tr("Style d’animation")}</span><span>{tr("Appliqué aux transitions entre les sections")}</span></div>
         <div className="animation-style-menu" ref={animationMenuRef} onKeyDown={(event) => {
           if (event.key === 'Escape' && animationMenuOpen) { event.preventDefault(); setAnimationMenuOpen(false); animationTriggerRef.current?.focus(); }
@@ -326,10 +377,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>)}
           </div>}
         </div>
-        <p className="animation-hint">{tr("Verre fluide est inspiré du verre, sans utiliser les effets officiels d’iOS.")}</p>
-      </section>
+        <p className="animation-hint">{tr("Verre fluide est inspiré du verre, sans utiliser les effets officiels d’iOS.")}</p></section>
+        <section className="animation-card"><div className="animation-card-title"><Cpu size={18} aria-hidden="true" /><div><h3>{tr("Vitesse des animations")}</h3><p>{tr("Ajustez la vitesse des transitions.")}</p></div></div><label className="appearance-control">{tr("Vitesse des animations")} <span>{(form.animationSpeed ?? 1).toFixed(2)}×</span><input type="range" min={0.5} max={2} step={0.1} value={form.animationSpeed ?? 1} disabled={form.animationsEnabled === false} onChange={(e) => void handleSave(undefined, { animationSpeed: Number(e.target.value) })} /></label><div className="animation-scale-labels"><span>{tr("Plus lent")}</span><span>{tr("Normal")}</span><span>{tr("Plus rapide")}</span></div></section>
+        <section className="animation-card"><div className="animation-card-title"><Accessibility size={18} aria-hidden="true" /><div><h3>{tr("Mouvement réduit")}</h3><p>{tr("Réduisez les animations et les transitions du lanceur.")}</p></div></div><div className="settings-motion"><div><strong>{tr("Réduire les animations")}</strong><p>{tr("Désactive les animations de l’interface.")}</p></div><button type="button" className={`glass-switch ${form.animationsEnabled === false ? 'checked' : ''}`} role="switch" aria-label={tr("Réduire les animations")} aria-checked={form.animationsEnabled === false} onClick={() => void handleSave(undefined, { animationsEnabled: form.animationsEnabled === false })}><span className="glass-switch-thumb" /></button></div></section>
       </div>
       </div>
+      </div>
+      </div>
+      <div className="settings-panel accessibility-panel" hidden={section !== 'accessibility'}>
+        <header className="personalisation-header"><h2 className="heading-font">{tr("Accessibilité")}</h2><p>{tr("Adaptez les mouvements de l’interface à vos préférences.")}</p></header>
+        <section className="glass-card accessibility-card accessibility-block"><div><h3>{tr("Taille de l’interface")}</h3><p>{tr("Ajustez la taille des éléments et du texte.")}</p><label className="appearance-control">{tr("Taille de l’interface")} <span>{form.interfaceScale ?? 100}%</span><input type="range" min={85} max={120} step={5} value={form.interfaceScale ?? 100} onChange={(e) => void handleSave(undefined, { interfaceScale: Number(e.target.value) })} /></label></div></section>
+        <section className="glass-card accessibility-card accessibility-block"><div><h3>{tr("Densité de l’interface")}</h3><p>{tr("Choisissez l’espacement des éléments.")}</p><div className="density-options">{([['compact','Compact'], ['comfortable','Confortable'], ['spacious','Spacieux']] as const).map(([value,label]) => <button key={value} type="button" className="density-option" aria-pressed={(form.interfaceDensity || 'comfortable') === value} onClick={() => void handleSave(undefined, { interfaceDensity: value })}>{tr(label)}</button>)}</div></div></section>
+        <section className="glass-card accessibility-card"><div><h3>{tr("Contraste renforcé")}</h3><p>{tr("Augmentez la lisibilité des textes et des bordures.")}</p></div><button type="button" className={`glass-switch ${form.highContrast ? 'checked' : ''}`} role="switch" aria-label={tr("Contraste renforcé")} aria-checked={Boolean(form.highContrast)} onClick={() => void handleSave(undefined, { highContrast: !form.highContrast })}><span className="glass-switch-thumb" /></button></section>
+        <section className="glass-card accessibility-card"><div><h3>{tr("Mouvement réduit")}</h3><p>{tr("Réduisez les animations et les transitions du lanceur.")}</p></div><button type="button" className={`glass-switch ${form.animationsEnabled === false ? 'checked' : ''}`} role="switch" aria-label={tr("Mouvement réduit")} aria-checked={form.animationsEnabled === false} onClick={() => void handleSave(undefined, { animationsEnabled: form.animationsEnabled === false })}><span className="glass-switch-thumb" /></button></section>
       </div>
       <div className="settings-panel" hidden={section !== 'java'}>
       {/* Automatic Java Runtime Manager (JRE 8 / 17 / 21 / 25) */}
@@ -453,11 +513,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>{tr('Choisissez la langue de l’interface.')}</p>
           {saveError && <p role="alert">{tr('Impossible d’enregistrer la langue choisie.')}</p>}
         </div>
-        <select id="launcher-language" className="glass-select" style={{ width: 'auto', minWidth: 130 }} value={language}
+        <CustomSelect id="launcher-language" className="glass-select" style={{ width: 'auto', minWidth: 130 }} value={language}
           onChange={(event) => setLanguage(event.target.value === 'en' ? 'en' : 'fr')}>
           <option value="fr" lang="fr">Français</option>
           <option value="en" lang="en">English</option>
-        </select>
+        </CustomSelect>
       </section>
       {/* Default Launch Settings & CurseForge Key */}
       <form

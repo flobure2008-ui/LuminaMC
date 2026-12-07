@@ -2,11 +2,18 @@ import { localizeAppMessage, tr } from '../i18n';
 import React, { useState } from 'react';
 import {
   Check,
+  Shirt,
+  Clapperboard,
+  Box,
+  PersonStanding,
+  Footprints,
+  Zap,
+  Plane,
+  FolderOpen,
   Eye,
   Plus,
   RotateCw,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   User,
@@ -41,6 +48,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
   const [showOuterLayer, setShowOuterLayer] = useState<boolean>(true);
 
   const [playerQuery, setPlayerQuery] = useState('');
+  const [importTab, setImportTab] = useState<'file' | 'search'>('file');
   const [fetchingPlayer, setFetchingPlayer] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [applying, setApplying] = useState(false);
@@ -69,16 +77,21 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
   };
 
   const handleImportPng = async () => {
-    const res = await launcherBridge.importSkinFile();
-    if (res) {
-      setPreviewSkinUrl(res.skinUrl);
-      setPreviewCapeUrl(null);
-      setSkinName(res.name || tr("Skin Importé"));
-      showToast('success', `Fichier "${res.name}.png" chargé !`);
-    }
+    try {
+      if (!window.luminaAPI) { showToast('error', tr("L’import de fichiers est disponible dans l’application de bureau.")); return; }
+      const res = await launcherBridge.importSkinFile();
+      if (res) {
+        setPreviewSkinUrl(res.skinUrl);
+        setPreviewCapeUrl(null);
+        setSkinName(res.name || tr("Skin Importé"));
+        showToast('success', tr("Skin chargé. Choisissez son modèle, puis ajoutez-le à la garde-robe."));
+      }
+    } catch (err: any) { showToast('error', err.message || tr("Impossible d’importer ce skin.")); }
+
   };
 
   const handleSaveWardrobe = async () => {
+    try {
     const list = await launcherBridge.saveSkinToWardrobe({
       name: skinName || tr("Skin Personnalisé"),
       variant,
@@ -87,6 +100,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
     });
     onWardrobeUpdated(list);
     showToast('success', 'Ajouté à votre Garde-Robe !');
+    } catch (err: any) { showToast('error', err.message || tr("Impossible d’enregistrer ce skin.")); }
   };
 
   const handleApplyToAccount = async () => {
@@ -104,8 +118,8 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
       showToast(
         'success',
         activeAccount.type === 'microsoft'
-          ? `Skin appliqué et synchronisé sur le profil Microsoft "${activeAccount.username}" !`
-          : `Skin appliqué au profil "${activeAccount.username}" !`
+          ? (res.synced ? tr("Skin synchronisé avec le compte Microsoft.") : tr("Skin enregistré localement. La synchronisation Microsoft n’a pas été effectuée."))
+          : tr("Skin enregistré sur le profil local.")
       );
     } catch (err: any) {
       showToast('error', err.message || 'Erreur lors de l’application du skin.');
@@ -120,10 +134,12 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '380px 1fr', gap: 22, alignItems: 'start' }}>
+    <div className="skin-studio">
+      <header className="skin-studio-header"><Shirt className="skin-studio-heading-icon" size={34} aria-hidden="true" /><div><h1 className="heading-font">{tr("Skins & garde-robe")}</h1><p>{tr("Personnalisez votre skin Minecraft et gérez votre garde-robe.")}</p></div></header>
+      <div className="skin-studio-grid">
       {/* Left Column: 3D Interactive Stage */}
       <div
-        className="glass-card"
+        className="glass-card skin-studio-viewer"
         style={{
           padding: 20,
           display: 'flex',
@@ -162,7 +178,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
         </div>
 
         {/* 3D WebGL Viewer */}
-        <SkinViewer3D
+        <div className="skin-studio-stage" style={{ backgroundImage: "url(./skin-studio-background.png)" }}><SkinViewer3D
           skinUrl={previewSkinUrl}
           capeUrl={previewCapeUrl}
           variant={variant}
@@ -171,42 +187,46 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
           autoRotate={autoRotate}
           width={310}
           height={375}
-        />
+        /></div>
 
+        <div className="skin-studio-controls"><h2><Clapperboard size={23} aria-hidden="true" />{tr("Animation")}</h2>
         {/* Animation Selector */}
         <div className="segmented-tabs" style={{ width: '100%', justifyContent: 'center' }}>
           {(
             [
-              ['idle', tr("Repos")],
-              ['walk', tr("Marche")],
-              ['run', tr("Course")],
-              ['fly', tr("Vol")],
-              ['none', tr("Statique")],
+              ['idle', tr("Repos"), PersonStanding],
+              ['walk', tr("Marche"), Footprints],
+              ['run', tr("Course"), Zap],
+              ['fly', tr("Vol"), Plane],
+              ['none', tr("Statique"), Box],
             ] as const
-          ).map(([animKey, label]) => (
+          ).map(([animKey, label, Icon]) => (
             <button
               key={animKey}
+              type="button"
+              aria-pressed={animation === animKey}
               className={`segmented-tab ${animation === animKey ? 'active' : ''}`}
               style={{ flex: 1, justifyContent: 'center', padding: '6px 8px' }}
               onClick={() => setAnimation(animKey)}
             >
-              {label}
+              <Icon size={18} aria-hidden="true" />{label}
             </button>
           ))}
         </div>
 
+        <h2 className="skin-model-heading"><Box size={23} aria-hidden="true" />{tr("Modèle")}</h2>
         {/* Model Variant Toggle */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, width: '100%' }}>
           <button
             type="button"
             className={`btn ${variant === 'classic' ? 'btn-primary' : 'btn-glass'}`}
             onClick={() => setVariant('classic')}
-          >{tr("Bras Classiques (4px)")}</button>
+          ><PersonStanding size={19} aria-hidden="true" />{tr("Classique")}</button>
           <button
             type="button"
             className={`btn ${variant === 'slim' ? 'btn-primary' : 'btn-glass'}`}
             onClick={() => setVariant('slim')}
-          >{tr("Bras Fins / Slim (3px)")}</button>
+          ><PersonStanding size={19} aria-hidden="true" />{tr("Slim")}</button>
         </div>
 
         {/* Apply & Save Buttons */}
@@ -225,12 +245,13 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
             onClick={handleSaveWardrobe}
             title={tr("Sauvegarder dans la Garde-Robe")}
           >
-            <Plus size={16} />{" " + tr("Garde-Robe")}</button>
+            <Plus size={16} />{" " + tr("Ajouter à la garde-robe")}</button>
+        </div>
         </div>
       </div>
 
       {/* Right Column: Import, Lookup & Wardrobe Collection */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div className="skin-studio-content">
         {statusMessage && (
           <div
             className="glass-card"
@@ -250,17 +271,12 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
         )}
 
         {/* Import / Lookup Card */}
-        <div className="glass-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-            <div>
-              <h3 className="heading-font" style={{ fontSize: 17, fontWeight: 700 }}>{tr("Importer un Skin ou Récupérer via Pseudo Mojang")}</h3>
-              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{tr("Chargez une texture") + " "}<code className="mono">.png</code>{" " + tr("(64x64) ou entrez le pseudo d’un joueur Minecraft.")}</p>
-            </div>
-            <button className="btn btn-primary" onClick={handleImportPng}>
-              <Upload size={15} />{" " + tr("Importer un fichier .PNG")}</button>
-          </div>
+        <div className="glass-card skin-studio-import" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="skin-import-tabs" role="group" aria-label={tr("Importer un skin")}><button type="button" aria-pressed={importTab === 'file'} onClick={() => setImportTab('file')}><Upload size={16} />{tr("Importer un skin (PNG)")}</button><button type="button" aria-pressed={importTab === 'search'} onClick={() => setImportTab('search')}><Search size={16} />{tr("Rechercher un pseudo")}</button></div>
+          {importTab === 'file' && <div className="skin-import-drop"><Upload size={24} /><strong>{tr("Importer un fichier PNG")}</strong><p>{tr("Skin Minecraft 64 × 64 ou 64 × 32, jusqu’à 1 Mo.")}</p><button className="btn btn-glass" type="button" onClick={handleImportPng}><FolderOpen size={16} />{tr("Choisir un fichier PNG")}</button></div>}
+          {importTab === 'search' && <>
 
-          <form onSubmit={handleFetchPlayer} style={{ display: 'flex', gap: 10 }}>
+          <form className="skin-studio-search" onSubmit={handleFetchPlayer}>
             <div style={{ position: 'relative', flex: 1 }}>
               <Search
                 size={15}
@@ -274,6 +290,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
               />
               <input
                 className="glass-input"
+                aria-label={tr("Pseudo Minecraft")}
                 style={{ paddingLeft: 38 }}
                 placeholder={tr("Entrer un pseudo Minecraft (ex: Notch, Philza, Grian...)")}
                 value={playerQuery}
@@ -283,26 +300,25 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
             <button type="submit" className="btn btn-glass" disabled={fetchingPlayer}>
               <User size={15} /> {fetchingPlayer ? tr("Recherche...") : tr("Charger le Skin")}
             </button>
-          </form>
+          </form></>}
         </div>
 
         {/* Wardrobe Collection */}
-        <div className="glass-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="glass-card skin-studio-wardrobe" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
-              <h3 className="heading-font" style={{ fontSize: 17, fontWeight: 700 }}>{tr("Ma Garde-Robe (")}{wardrobe.length})
-              </h3>
-              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{tr("Vos skins favoris enregistrés localement pour changer d’apparence en 1 clic.")}</p>
+              <h3 className="heading-font skin-wardrobe-heading"><Shirt size={22} aria-hidden="true" />{tr("Ma garde-robe")} <span>{tr("Skins enregistrés : {0}", wardrobe.length)}</span></h3>
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 12 }}>
+          {wardrobe.length === 0 && <p className="skin-wardrobe-empty">{tr("Votre garde-robe est vide. Importez ou recherchez un skin, puis enregistrez-le ici.")}</p>}
+          <div className="skin-wardrobe-grid">
             {wardrobe.map((item) => {
               const isSelected = previewSkinUrl === item.skinUrl;
               return (
                 <div
                   key={item.id}
-                  className="glass-card glass-card-interactive"
+                  className="glass-card glass-card-interactive skin-wardrobe-card"
                   style={{
                     padding: 14,
                     cursor: 'pointer',
@@ -312,6 +328,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                     justifyContent: 'space-between',
                     gap: 12,
                   }}
+                  data-selected={isSelected ? 'true' : 'false'}
                   onClick={() => {
                     setPreviewSkinUrl(item.skinUrl);
                     setPreviewCapeUrl(item.capeUrl || null);
@@ -319,39 +336,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                     setSkinName(item.name);
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div
-                      style={{
-                        width: 42,
-                        height: 42,
-                        borderRadius: 10,
-                        background: 'rgba(255,255,255,0.07)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        overflow: 'hidden',
-                        border: '1px solid var(--glass-border)',
-                      }}
-                    >
-                      <Sparkles size={18} color="var(--accent-secondary)" />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontWeight: 600,
-                          fontSize: 13.5,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {item.name}
-                      </div>
-                      <span className="glass-pill" style={{ fontSize: 10, marginTop: 3 }}>
-                        {item.variant === 'slim' ? 'Slim (3px)' : 'Classic (4px)'}
-                      </span>
-                    </div>
-                  </div>
+                  <div className="skin-wardrobe-portrait">{isSelected && <Check className="skin-wardrobe-selected" size={18} aria-label={tr("Sélectionné")} />}<SkinViewer3D skinUrl={item.skinUrl} capeUrl={item.capeUrl || null} variant={item.variant} animation="none" width={130} height={180} /><strong>{item.name}</strong><span>{item.variant === 'slim' ? 'Slim (3px)' : 'Classic (4px)'}</span></div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                     <button
@@ -361,6 +346,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         setPreviewSkinUrl(item.skinUrl);
+                        setPreviewCapeUrl(item.capeUrl || null);
                         setVariant(item.variant);
                         setSkinName(item.name);
                       }}
@@ -383,6 +369,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
             })}
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

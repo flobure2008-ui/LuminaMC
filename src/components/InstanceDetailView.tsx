@@ -1,5 +1,6 @@
+import { CustomSelect } from './CustomSelect';
 import { localizeAppMessage, tr } from '../i18n';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Box,
@@ -36,6 +37,7 @@ import {
 } from '../types/launcher';
 import { RepairInstanceControl } from './RepairInstanceControl';
 import { launcherBridge } from '../services/bridge';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface InstanceDetailViewProps {
   instance: MinecraftInstance;
@@ -66,6 +68,15 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
   onInstancesUpdated,
   onOpenExplorerFor,
 }) => {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteHoldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [holdingDelete, setHoldingDelete] = useState(false);
+  const cancelDeleteHold = () => {
+    if (deleteHoldTimer.current) clearTimeout(deleteHoldTimer.current);
+    deleteHoldTimer.current = null;
+    setHoldingDelete(false);
+  };
+  useEffect(() => () => { if (deleteHoldTimer.current) clearTimeout(deleteHoldTimer.current); }, []);
   const [backupMessage, setBackupMessage] = useState('');
   const [backingUp, setBackingUp] = useState(false);
   const [activeTab, setActiveTab] = useState<DetailTab>('mods');
@@ -209,11 +220,10 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
   };
 
   const handleDeleteInstance = async () => {
-    if (window.confirm(tr("Supprimer définitivement l’instance \"{0}\" et tous ses fichiers ?", instance.name))) {
-      const updated = await launcherBridge.deleteInstance(instance.id);
-      onInstancesUpdated(updated);
-      onBack();
-    }
+    setConfirmDelete(false);
+    const updated = await launcherBridge.deleteInstance(instance.id);
+    onInstancesUpdated(updated);
+    onBack();
   };
 
   const formatSize = (bytes: number) => {
@@ -692,23 +702,23 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14 }}>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Version Minecraft")}</label>
-              <select
+              <CustomSelect
                 className="glass-select mono"
                 value={editMcVersion}
                 onChange={(e) => setEditMcVersion(e.target.value)}
               >
-                {mcVersions.length === 0 && <option value={editMcVersion}>{editMcVersion}</option>}
+                {!mcVersions.slice(0, 100).some((version) => version.id === editMcVersion) && <option value={editMcVersion}>{editMcVersion}</option>}
                 {mcVersions.slice(0, 100).map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.id} ({v.type})
                   </option>
                 ))}
-              </select>
+              </CustomSelect>
             </div>
 
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Modloader")}</label>
-              <select
+              <CustomSelect
                 className="glass-select"
                 value={editLoader}
                 onChange={(e) => setEditLoader(e.target.value as ModLoader)}
@@ -718,12 +728,12 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                 <option value="neoforge">NeoForge</option>
                 <option value="forge">Forge</option>
                 <option value="quilt">Quilt</option>
-              </select>
+              </CustomSelect>
             </div>
 
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Version du Loader")}</label>
-              <select
+              <CustomSelect
                 className="glass-select mono"
                 value={editLoaderVersion}
                 onChange={(e) => setEditLoaderVersion(e.target.value)}
@@ -738,7 +748,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                     </option>
                   ))
                 )}
-              </select>
+              </CustomSelect>
             </div>
           </div>
 
@@ -855,8 +865,12 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               </button>
               <button type="button" className="btn btn-glass" onClick={handleDuplicate}>
                 <Copy size={14} />{" " + tr("Dupliquer l’instance")}</button>
-              <button type="button" className="btn btn-danger" onClick={handleDeleteInstance}>
-                <Trash2 size={14} />{" " + tr("Supprimer l’instance")}</button>
+              <button type="button" className="btn btn-danger" aria-pressed={holdingDelete}
+                onPointerDown={(event) => { if (event.button !== 0 || deleteHoldTimer.current) return; setHoldingDelete(true); deleteHoldTimer.current = setTimeout(() => { deleteHoldTimer.current = null; setHoldingDelete(false); setConfirmDelete(true); }, 3000); }}
+                onPointerUp={cancelDeleteHold} onPointerLeave={cancelDeleteHold} onPointerCancel={cancelDeleteHold} onBlur={cancelDeleteHold}
+                onKeyDown={(event) => { if ((event.key === ' ' || event.key === 'Enter') && !event.repeat && !deleteHoldTimer.current) { event.preventDefault(); setHoldingDelete(true); deleteHoldTimer.current = setTimeout(() => { deleteHoldTimer.current = null; setHoldingDelete(false); setConfirmDelete(true); }, 3000); } }}
+                onKeyUp={(event) => { if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); cancelDeleteHold(); } }}>
+                <Trash2 size={14} /> {tr("Maintenir 3 secondes pour supprimer l’instance")}</button>
             </div>
             <button type="submit" className="btn btn-primary" disabled={savingSettings}>
               <Save size={15} /> {savingSettings ? tr("Enregistrement...") : tr("Enregistrer les réglages")}
@@ -865,6 +879,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           {backupMessage && <p role="status" className="selectable" style={{ color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{localizeAppMessage(backupMessage)}</p>}
         </form>
       )}
+      {confirmDelete && <ConfirmDialog title={tr("Supprimer l’instance")} message={tr("Supprimer définitivement l’instance \"{0}\" et tous ses fichiers ?", instance.name)} confirmLabel={tr("Supprimer")} danger onCancel={() => setConfirmDelete(false)} onConfirm={() => void handleDeleteInstance()} />}
     </div>
   );
 };

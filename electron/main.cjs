@@ -1,4 +1,6 @@
-const { app, BrowserWindow, ipcMain, shell, dialog: nativeDialog } = require('electron');
+const { javaExecutableName, javaHomeExecutable, systemJavaRoots, systemJavaCandidate } = require('./java-platform.cjs');
+const { syncMinecraftSkin } = require('./skin-sync.cjs');
+const { app, BrowserWindow, ipcMain, shell, nativeImage, dialog: nativeDialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -916,15 +918,15 @@ ipcMain.handle('skin:importSkinFile', async () => {
   });
   if (res.canceled || !res.filePaths.length) return null;
   const filePath = res.filePaths[0];
-  const fileName = `skin-${Date.now()}-${path.basename(filePath)}`;
-  const destPath = path.join(getSkinsDir(), fileName);
-  fs.copyFileSync(filePath, destPath);
-  const base64 = fs.readFileSync(destPath).toString('base64');
-  return {
-    name: path.basename(filePath, '.png'),
-    skinUrl: `data:image/png;base64,${base64}`,
-    localPath: destPath,
-  };
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error('Choisissez un fichier PNG de moins de 1 Mo.');
+  const bytes = fs.readFileSync(filePath);
+  if (!bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new Error('Le fichier sélectionné n’est pas un PNG valide.');
+  const image = nativeImage.createFromBuffer(bytes);
+  const { width, height } = image.getSize();
+  if (image.isEmpty() || width !== 64 || (height !== 64 && height !== 32)) throw new Error('Le skin doit être un fichier PNG valide de 64 × 64 ou 64 × 32 pixels.');
+  return { name: path.parse(filePath).name, skinUrl: `data:image/png;base64,${bytes.toString('base64')}` };
+
 });
 
 ipcMain.handle('skin:saveToWardrobe', async (_e, skinEntry) => {
@@ -954,30 +956,16 @@ ipcMain.handle('skin:applySkin', async (_e, { skinUrl, variant }) => {
   const activeAcc = cfg.accounts.find((a) => a.id === cfg.activeAccountId);
   if (!activeAcc) throw new Error('Aucun compte actif sélectionné.');
 
+  let synced = false;
+  if (activeAcc.type === 'microsoft') {
+    await syncMinecraftSkin({ skinUrl, variant, accessToken: activeAcc.accessToken });
+    synced = true;
+  }
   activeAcc.skinUrl = skinUrl;
   activeAcc.skinVariant = variant || 'classic';
 
-  // If Microsoft account and remote URL, try uploading to official Minecraft API
-  if (activeAcc.type === 'microsoft' && activeAcc.accessToken && skinUrl.startsWith('http')) {
-    try {
-      await fetchJson('https://api.minecraftservices.com/minecraft/profile/skins', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${activeAcc.accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: {
-          variant: variant === 'slim' ? 'slim' : 'classic',
-          url: skinUrl,
-        },
-      });
-    } catch (err) {
-      console.warn('Could not sync skin to Mojang API (applied locally):', err.message);
-    }
-  }
-
   saveConfig(cfg);
-  return { accounts: cfg.accounts, activeAccountId: cfg.activeAccountId };
+  return { accounts: cfg.accounts, activeAccountId: cfg.activeAccountId, synced };
 });
 
 // ============================================================================
@@ -1871,7 +1859,7 @@ async function detectAllJavaRuntimes() {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
           const full = path.join(dir, entry.name);
           if (entry.isDirectory()) walkJava(full, depth + 1);
-          else if (entry.name.toLowerCase() === 'java.exe') candidates.add(full);
+          else if (entry.name.toLowerCase() === javaExecutableName(process.platform)) candidates.add(full);
         }
       } catch {}
     };
@@ -1901,7 +1889,19 @@ async function detectAllJavaRuntimes() {
   }
 
   if (process.env.JAVA_HOME) {
-    candidates.add(path.join(process.env.JAVA_HOME, 'bin', 'java.exe'));
+    candidates.add(javaHomeExecutable(process.env.JAVA_HOME, process.platform));
+  }
+
+  // Standard JVM installation locations on Unix-like systems.
+  for (const root of systemJavaRoots(process.platform, app.getPath('home'))) {
+    try {
+      for (const entry of fs.readdirSync(root)) {
+        const candidate = systemJavaCandidate(root, entry, process.platform);
+        if (candidate && fs.existsSync(candidate)) candidates.add(candidate);
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'EACCES') console.warn('Java discovery failed:', error.message);
+    }
   }
 
   const results = [];
@@ -1917,6 +1917,7 @@ ipcMain.handle('java:detect', async () => {
 });
 
 ipcMain.handle('java:install', async (_e, majorVersion = 21) => {
+  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('L’installation automatique de Java est actuellement disponible uniquement sur Windows x64. Installez Java manuellement.');
   const major = Number(majorVersion) || 21;
   const apiUrl = `https://api.adoptium.net/v3/binary/latest/${major}/ga/windows/x64/jre/hotspot/normal/eclipse?project=jdk`;
   const zipPath = path.join(getRuntimesDir(), `temurin-jre-${major}.zip`);
@@ -2310,6 +2311,10 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
       text: `[LuminaMC] Runtime Java ${requiredMajor} détecté : ${exactMatch.path} (Java ${exactMatch.version})`,
     });
     return exactMatch.path;
+  }
+
+  if (process.platform !== 'win32' || process.arch !== 'x64') {
+    throw new Error(`Java ${requiredMajor} doit être installé manuellement sur cette plateforme.`);
   }
 
   // Auto-download required Java from Eclipse Adoptium

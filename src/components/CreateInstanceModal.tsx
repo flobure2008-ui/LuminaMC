@@ -1,3 +1,4 @@
+import { CustomSelect } from './CustomSelect';
 import { tr } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import {
@@ -286,7 +287,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
                   ))}
                 </div>
               </div>
-              <select
+              <CustomSelect
                 id="new-instance-version"
                 className="glass-select mono"
                 value={mcVersion}
@@ -297,7 +298,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
                     Minecraft {v.id} ({v.type})
                   </option>
                 ))}
-              </select>
+              </CustomSelect>
             </div>
 
             {loader !== 'vanilla' && (
@@ -305,7 +306,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
                 <label htmlFor="new-instance-loader-version" style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
                   Version {loader.toUpperCase()}
                 </label>
-                <select
+                <CustomSelect
                   id="new-instance-loader-version"
                   className="glass-select mono"
                   value={loaderVersion}
@@ -317,7 +318,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
                       {lv.version} {lv.stable ? '(Stable)' : '(Beta)'}
                     </option>
                   ))}
-                </select>
+                </CustomSelect>
               </div>
             )}
           </div>
