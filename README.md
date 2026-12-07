@@ -83,6 +83,35 @@ npm run dist
 
 ---
 
+## 🦀 Lanceur Natif Rust Expérimental (`src-rust/desktop`)
+
+Une migration progressive vers un exécutable **100 % natif Rust** (sans Node.js, Electron, React ni WebView) est en cours dans `src-rust/`.
+
+### Coexistence avec le lanceur Electron actuel
+- **Continuez à utiliser le lanceur Electron existant** (`npm start`, `Lancer-LuminaMC.bat`, ou votre installation `LuminaMC.exe`) pour lancer Minecraft, télécharger des instances, gérer Java, les comptes Microsoft/Offline et Modrinth/CurseForge.
+- Le prototype Rust lit `%APPDATA%\LuminaMC\LuminaData\instances` **en lecture seule uniquement** et ne lit ni ne modifie jamais `LuminaData\config.json`, vos mondes, vos mods ou vos jetons de compte.
+- Les préférences du prototype Rust sont enregistrées séparément dans `%APPDATA%\LuminaMC\LuminaRust\settings.json`.
+
+### Commandes Rust autonomes (Node.js non requis)
+
+```bash
+# Vérifier le formatage
+cargo fmt --manifest-path src-rust/Cargo.toml --all -- --check
+
+# Exécuter les tests Rust (chemins sécurisés, métadonnées, paramètres, état UI)
+cargo test --manifest-path src-rust/Cargo.toml --workspace
+
+# Vérifier Clippy (avertissements bloquants)
+cargo clippy --manifest-path src-rust/Cargo.toml --workspace --all-targets -- -D warnings
+
+# Compiler l'exécutable Windows autonome
+cargo build --manifest-path src-rust/Cargo.toml -p luminamc-desktop --release
+```
+
+Exécutable généré : `src-rust/target/release/luminamc-desktop.exe` (lancement direct sans Node.js ni Electron). Voir [src-rust/README.md](src-rust/README.md) pour les détails techniques.
+
+---
+
 ## 📁 Structure du Projet
 
 ```text

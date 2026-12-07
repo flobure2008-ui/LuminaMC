@@ -6,6 +6,8 @@ node_modules/
 # Build & Release outputs
 dist/
 release/
+native/*.node
+src-rust/target/
 out/
 build/
 

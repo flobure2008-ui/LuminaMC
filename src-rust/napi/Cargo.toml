@@ -1,0 +1,13 @@
+[package]
+name = "luminamc-napi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+luminamc-core = { path = "../core" }
+napi = "3.16.3"
+napi-derive = "3.7.2"

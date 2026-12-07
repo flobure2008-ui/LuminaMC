@@ -12,10 +12,11 @@
     "dev:electron": "wait-on tcp:5173 && electron . --disable-gpu-shader-disk-cache --disable-gpu-program-cache --disable-http-cache --log-level=3",
     "dev": "concurrently -k \"npm:dev:vite\" \"npm:dev:electron\"",
     "build": "vite build",
+    "build:rust": "node scripts/build-rust.cjs",
     "start": "electron . --disable-gpu-shader-disk-cache --disable-gpu-program-cache --disable-http-cache --log-level=3",
-    "pack": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder --win",
-    "dist:all": "npm run build && electron-builder -mwl"
+    "pack": "npm run build:rust && npm run build && electron-builder --dir",
+    "dist": "npm run build:rust && npm run build && electron-builder --win",
+    "dist:all": "npm run build:rust && npm run build && electron-builder -mwl"
   },
   "build": {
     "appId": "com.luminamc.launcher",
@@ -28,11 +29,13 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "native/**/*",
       "assets/**/*",
       "package.json"
     ],
     "asarUnpack": [
-      "assets/**/*"
+      "assets/**/*",
+      "native/**/*.node"
     ],
     "win": {
       "icon": "assets/icon.ico",
