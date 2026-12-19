@@ -44,9 +44,14 @@ contextBridge.exposeInMainWorld('luminaAPI', {
   deleteInstance: (instanceId) => ipcRenderer.invoke('instance:delete', instanceId),
   duplicateInstance: (instanceId) => ipcRenderer.invoke('instance:duplicate', instanceId),
   backupInstance: (instanceId) => ipcRenderer.invoke('instance:backup', instanceId),
+  listSnapshots: (id) => ipcRenderer.invoke('instance:listSnapshots', id),
+  createSnapshot: (id) => ipcRenderer.invoke('instance:createSnapshot', id),
+  rollbackSnapshot: (id, snapshotId) => ipcRenderer.invoke('instance:rollbackSnapshot', id, snapshotId),
   restoreInstanceBackup: () => ipcRenderer.invoke('instance:restoreBackup'),
   openInstanceFolder: (instanceId, subFolder) => ipcRenderer.invoke('instance:openFolder', instanceId, subFolder),
   getInstanceContent: (instanceId) => ipcRenderer.invoke('instance:getContent', instanceId),
+  getInstanceContentSize: (instanceId) => ipcRenderer.invoke('instance:contentSize', instanceId),
+  getTotalMemoryMb: () => ipcRenderer.invoke('app:totalMemoryMb'),
   toggleContentItem: (instanceId, folderType, fileName) =>
     ipcRenderer.invoke('instance:toggleContent', instanceId, folderType, fileName),
   deleteContentItem: (instanceId, folderType, fileName) =>

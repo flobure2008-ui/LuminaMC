@@ -38,8 +38,12 @@ import {
 import { RepairInstanceControl } from './RepairInstanceControl';
 import { launcherBridge } from '../services/bridge';
 import { ConfirmDialog } from './ConfirmDialog';
+import { InstanceTags, readinessMessage } from './PlayerTools';
+import { SnapshotManager } from './SnapshotManager';
 
 interface InstanceDetailViewProps {
+  backupReminders?: boolean;
+  autoBackupsEnabled?: boolean;
   instance: MinecraftInstance;
   isRunning: boolean;
   isInstalling: boolean;
@@ -56,6 +60,8 @@ interface InstanceDetailViewProps {
 type DetailTab = 'mods' | 'shaderpacks' | 'resourcepacks' | 'datapacks' | 'worlds' | 'screenshots' | 'settings';
 
 export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
+  backupReminders,
+  autoBackupsEnabled = true,
   instance,
   isRunning,
   isInstalling,
@@ -107,6 +113,8 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
   const [editAccent, setEditAccent] = useState(instance.accentColor || '#6366f1');
   const [savingSettings, setSavingSettings] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [confirmVersionChange, setConfirmVersionChange] = useState(false);
 
   const [mcVersions, setMcVersions] = useState<McVersionItem[]>([]);
   const [loaderVersions, setLoaderVersions] = useState<LoaderVersionItem[]>([]);
@@ -175,7 +183,17 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (backupReminders !== false && (editMcVersion !== instance.mcVersion || editLoader !== instance.loader ||
+      (editLoader !== 'vanilla' && editLoaderVersion !== instance.loaderVersion))) {
+      setConfirmVersionChange(true);
+      return;
+    }
+    await saveSettings();
+  };
+  const saveSettings = async () => {
+    setConfirmVersionChange(false);
     setSavingSettings(true);
+    setSaveError('');
     try {
       const updated = await launcherBridge.updateInstance(instance.id, {
         name: editName.trim() || instance.name,
@@ -195,6 +213,8 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
       onInstancesUpdated(updated);
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2500);
+    } catch (error) {
+      setSaveError(localizeAppMessage(error instanceof Error ? error.message : 'Impossible d’enregistrer les réglages.'));
     } finally {
       setSavingSettings(false);
     }
@@ -675,6 +695,9 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
 
       {activeTab === 'settings' && (
         <form onSubmit={handleSaveSettings} className="glass-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div className="player-panel"><strong>{tr('État de préparation')}</strong><p>{readinessMessage(instance)}</p></div>
+          <InstanceTags key={instance.id} instance={instance} onUpdated={onInstancesUpdated} />
+          <SnapshotManager instance={instance} onUpdated={onInstancesUpdated} />
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
               <h3 className="heading-font" style={{ fontSize: 16.5, fontWeight: 700 }}>{tr("Configuration dédiée de l’instance")}</h3>
@@ -877,9 +900,13 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             </button>
           </div>
           {backupMessage && <p role="status" className="selectable" style={{ color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{localizeAppMessage(backupMessage)}</p>}
+          {saveError && <p role="alert">{saveError}</p>}
         </form>
       )}
       {confirmDelete && <ConfirmDialog title={tr("Supprimer l’instance")} message={tr("Supprimer définitivement l’instance \"{0}\" et tous ses fichiers ?", instance.name)} confirmLabel={tr("Supprimer")} danger onCancel={() => setConfirmDelete(false)} onConfirm={() => void handleDeleteInstance()} />}
+      {confirmVersionChange && <ConfirmDialog title={tr('Changer la configuration de jeu ?')}
+        message={autoBackupsEnabled ? tr('Une sauvegarde automatique sera créée avant le changement. Les mods peuvent devenir incompatibles.') : tr('Une nouvelle version ou un autre modloader peut rendre les mods incompatibles. Sauvegardez votre instance avant de continuer si nécessaire.')}
+        confirmLabel={tr('Continuer')} onCancel={() => setConfirmVersionChange(false)} onConfirm={() => void saveSettings()} />}
     </div>
   );
 };

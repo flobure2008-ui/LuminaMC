@@ -1,4 +1,5 @@
 import { CustomSelect } from './CustomSelect';
+import { ConfirmDialog } from './ConfirmDialog';
 import { localizeAppMessage, tr } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import {
@@ -54,6 +55,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'downloads' | 'relevance' | 'updated' | 'newest'>('downloads');
   const [filterByInstanceVersion, setFilterByInstanceVersion] = useState(true);
+  const [confirmInstall, setConfirmInstall] = useState<CatalogItem | null>(null);
 
   const [results, setResults] = useState<CatalogItem[]>([]);
   const [totalHits, setTotalHits] = useState(0);
@@ -103,6 +105,13 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
     return () => clearTimeout(timer);
   }, [provider, category, query, sort, filterByInstanceVersion, selectedInstanceId]);
 
+  const requestInstall = (item: CatalogItem) => {
+    if (category !== 'modpack' && targetInstance && (!filterByInstanceVersion || (category === 'mod' && targetInstance.loader === 'vanilla'))) {
+      setConfirmInstall(item);
+      return;
+    }
+    void handleInstall(item);
+  };
   const handleInstall = async (item: CatalogItem) => {
     setErrorMsg(null);
     try {
@@ -467,7 +476,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
                       color: isInstalled ? '#34d399' : undefined,
                     }}
                     disabled={isDownloading}
-                    onClick={() => handleInstall(item)}
+                    onClick={() => requestInstall(item)}
                   >
                     {isDownloading ? (
                       `${prog.percent}%`
@@ -488,6 +497,10 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
           })}
         </div>
       )}
+      {confirmInstall && <ConfirmDialog title={tr('Vérifier la compatibilité')}
+        message={tr('La compatibilité de ce contenu avec la version et le modloader de l’instance n’est pas confirmée. Continuer l’installation ?')}
+        confirmLabel={tr('Continuer')} onCancel={() => setConfirmInstall(null)}
+        onConfirm={() => { const item = confirmInstall; setConfirmInstall(null); void handleInstall(item); }} />}
     </div>
   );
 };

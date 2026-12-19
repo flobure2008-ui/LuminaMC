@@ -11,6 +11,8 @@ const { execFile, spawn } = require('child_process');
 const loadAdmZip = () => require('adm-zip');
 const { publicVersion, instanceDirectory, instanceMetadata, officialFetch } = require('./instance-boundary.cjs');
 const { resolveContainedPath } = require('./path-utils.cjs');
+const { normalizeInstanceTags, contentSize } = require('./player-options.cjs');
+const { createSnapshot, listSnapshots, rollbackSnapshot } = require('./instance-snapshots.cjs');
 const backupInstanceDirectory = (...args) => require('./instance-backup.cjs').backupInstanceDirectory(...args);
 const restoreInstanceDirectory = (...args) => require('./instance-backup.cjs').restoreInstanceDirectory(...args);
 const installDownload = (...args) => require('./install-download.cjs').installDownload(...args);
@@ -49,6 +51,7 @@ const requestedGameStops = new Set();
 const getBaseDataDir = () => path.join(PERMANENT_USER_DATA_DIR, 'LuminaData');
 const getConfigPath = () => path.join(getBaseDataDir(), 'config.json');
 const getInstancesDir = () => path.join(getBaseDataDir(), 'instances');
+const getSnapshotsDir = () => path.join(getBaseDataDir(), 'automatic-backups');
 const getSharedMcDir = () => path.join(getBaseDataDir(), 'minecraft_shared');
 const getRuntimesDir = () => path.join(getBaseDataDir(), 'runtimes');
 const getSkinsDir = () => path.join(getBaseDataDir(), 'skins');
@@ -97,6 +100,7 @@ function loadConfig() {
     const defaultAccountId = 'offline-default';
     const initialConfig = {
       settings: {
+        onboardingDismissed: false,
         minRamMb: 2048,
         maxRamMb: 4096,
         width: 1280,
@@ -277,7 +281,8 @@ function getAllInstances() {
             screenshots: countFiles('screenshots', ['.png', '.jpg', '.jpeg']),
           };
           data.path = instDir;
-          data.isInstalled = checkInstanceReadyOnDisk(data);
+          data.readiness = getInstanceReadiness(data);
+          data.isInstalled = data.readiness === 'ready';
           list.push(data);
         } catch (e) {
           console.error('Error reading instance.json in', entry.name, e);
@@ -297,26 +302,30 @@ function getInstanceSignature(inst) {
   return `${inst.mcVersion || '1.21.1'}:${inst.loader || 'vanilla'}:${inst.loaderVersion || ''}`;
 }
 
-function checkInstanceReadyOnDisk(inst) {
-  if (!inst || !inst.installed) return false;
+function getInstanceReadiness(inst) {
+  if (!inst || !inst.installed) return 'not-installed';
   if (inst.installedSignature && inst.installedSignature !== getInstanceSignature(inst)) {
-    return false;
+    return 'configuration-changed';
   }
   try {
     publicVersion(inst.mcVersion);
     if (inst.customVersionId) publicVersion(inst.customVersionId);
-  } catch { return false; }
+  } catch { return 'configuration-changed'; }
   const sharedRoot = getSharedMcDir();
   const verJson = path.join(sharedRoot, 'versions', inst.mcVersion, `${inst.mcVersion}.json`);
   const verJar = path.join(sharedRoot, 'versions', inst.mcVersion, `${inst.mcVersion}.jar`);
   if (!fs.existsSync(verJson) || !fs.existsSync(verJar)) {
-    return false;
+    return 'missing-files';
   }
   if (inst.customVersionId) {
     const customJson = path.join(sharedRoot, 'versions', inst.customVersionId, `${inst.customVersionId}.json`);
-    if (!fs.existsSync(customJson)) return false;
+    if (!fs.existsSync(customJson)) return 'missing-files';
   }
-  return true;
+  return 'ready';
+}
+
+function checkInstanceReadyOnDisk(inst) {
+  return getInstanceReadiness(inst) === 'ready';
 }
 
 // Helper for HTTP/HTTPS JSON fetch with redirect support
@@ -1117,8 +1126,12 @@ ipcMain.handle('instance:update', async (_e, instanceId, updates) => {
   if (!fs.existsSync(metaPath)) throw new Error('Instance introuvable.');
   const current = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
   const editable = ['name', 'description', 'mcVersion', 'loader', 'loaderVersion', 'icon', 'accentColor', 'minRamMb',
-    'maxRamMb', 'jvmArgs', 'width', 'height', 'fullscreen', 'javaPath'];
+    'maxRamMb', 'jvmArgs', 'width', 'height', 'fullscreen', 'javaPath', 'favorite', 'tags'];
   const patch = Object.fromEntries(editable.filter((key) => Object.hasOwn(updates, key)).map((key) => [key, updates[key]]));
+  if (Object.hasOwn(patch, 'favorite') && typeof patch.favorite !== 'boolean') throw new Error('Favori invalide.');
+  if (Object.hasOwn(patch, 'tags')) {
+    patch.tags = normalizeInstanceTags(patch.tags);
+  }
   if (Object.keys(patch).length === 0) return getAllInstances();
   if (isInstanceOperationBusy(instanceId)) throw new Error('Une opération Minecraft est déjà en cours.');
   if (Object.hasOwn(patch, 'mcVersion')) publicVersion(patch.mcVersion);
@@ -1127,8 +1140,40 @@ ipcMain.handle('instance:update', async (_e, instanceId, updates) => {
     throw new Error('Version Minecraft ou du modloader invalide.');
   }
   const updated = { ...current, ...patch, id: instanceId };
-  fs.writeFileSync(metaPath, JSON.stringify(updated, null, 2), 'utf8');
+  const changesConfiguration = ['mcVersion', 'loader', 'loaderVersion'].some(key => (updated[key] ?? '') !== (current[key] ?? ''));
+  if (changesConfiguration && loadConfig().settings?.autoBackupsEnabled !== false) {
+    backingUpInstances.add(instanceId);
+    try {
+      await createSnapshot(getInstancesDir(), getSnapshotsDir(), instanceId, 'configuration-change');
+      fs.writeFileSync(metaPath, JSON.stringify(updated, null, 2), 'utf8');
+    } finally { backingUpInstances.delete(instanceId); }
+  } else {
+    fs.writeFileSync(metaPath, JSON.stringify(updated, null, 2), 'utf8');
+  }
   return getAllInstances();
+});
+
+ipcMain.handle('instance:listSnapshots', async (_event, id) => {
+  instanceDirectory(getInstancesDir(), id);
+  return listSnapshots(getSnapshotsDir(), id);
+});
+
+ipcMain.handle('instance:createSnapshot', async (_event, id) => {
+  instanceDirectory(getInstancesDir(), id);
+  if (isInstanceOperationBusy(id)) throw new Error('Une opération Minecraft est déjà en cours.');
+  backingUpInstances.add(id);
+  try { return await createSnapshot(getInstancesDir(), getSnapshotsDir(), id); }
+  finally { backingUpInstances.delete(id); }
+});
+
+ipcMain.handle('instance:rollbackSnapshot', async (_event, id, snapshotId) => {
+  instanceDirectory(getInstancesDir(), id);
+  if (isInstanceOperationBusy(id)) throw new Error('Une opération Minecraft est déjà en cours.');
+  backingUpInstances.add(id);
+  try {
+    await rollbackSnapshot(getInstancesDir(), getSnapshotsDir(), id, snapshotId);
+    return getAllInstances();
+  } finally { backingUpInstances.delete(id); }
 });
 
 ipcMain.handle('instance:delete', async (_e, instanceId) => {
@@ -1189,6 +1234,13 @@ ipcMain.handle('instance:restoreBackup', async () => {
 });
 
 const CONTENT_FOLDERS = new Set(['mods', 'shaderpacks', 'resourcepacks', 'datapacks', 'saves', 'screenshots']);
+
+ipcMain.handle('instance:contentSize', async (_event, instanceId) => {
+  const root = instanceDirectory(getInstancesDir(), instanceId);
+  return contentSize(root);
+});
+
+ipcMain.handle('app:totalMemoryMb', () => Math.floor(require('os').totalmem() / 1048576));
 function instanceContentDirectory(instanceId, folder) {
   if (!CONTENT_FOLDERS.has(folder)) throw new Error('Dossier introuvable.');
   const target = path.join(instanceDirectory(getInstancesDir(), instanceId), folder);
@@ -2342,6 +2394,7 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
     sendToRenderer('game:progress', {
       instanceId,
       type: `Java ${major} (Adoptium)`,
+      unit: 'bytes',
       task: prog.downloadedBytes,
       total: prog.totalBytes,
       percent: prog.percent,
@@ -2600,6 +2653,7 @@ ipcMain.handle('game:install', async (_e, instanceId) => {
         sendToRenderer('game:progress', {
           instanceId,
           type: `Client Minecraft ${instance.mcVersion}`,
+          unit: 'bytes',
           task: prog.downloadedBytes,
           total: prog.totalBytes,
           percent: prog.percent,

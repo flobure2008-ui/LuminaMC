@@ -92,4 +92,4 @@ async function restoreInstanceDirectory(instancesPath, pickedRoot) {
   }
 }
 
-module.exports = { backupInstanceDirectory, restoreInstanceDirectory };
+module.exports = { backupInstanceDirectory, restoreInstanceDirectory, copyOptions };

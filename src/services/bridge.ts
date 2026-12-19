@@ -7,6 +7,7 @@ import {
   GameProgressEvent,
   GameStateEvent,
   InstanceContentData,
+  InstanceSnapshot,
   JavaProgressEvent,
   JavaRuntimeInfo,
   LauncherSettings,
@@ -36,6 +37,7 @@ const browserInterfaceStyle = (): LauncherSettings['interfaceStyle'] => {
 
 const previewSettingsKey = 'luminamc-preview-settings';
 const previewPreferenceKeys = [
+  'onboardingDismissed', 'backupReminders',
   'interfaceStyle', 'animationStyle', 'animationsEnabled', 'themeAccent', 'glassBlur', 'glassOpacity', 'glassTint', 'animationSpeed', 'interfaceScale', 'interfaceDensity', 'highContrast',
   'backgroundStyle', 'minRamMb', 'maxRamMb', 'width', 'height', 'fullscreen',
   'javaPath', 'jvmArgs', 'closeLauncherOnPlay', 'concurrentDownloads',
@@ -360,6 +362,18 @@ export const launcherBridge = {
     if (!window.luminaAPI) throw new Error('La sauvegarde est disponible dans l’application de bureau.');
     return window.luminaAPI.backupInstance(instanceId);
   },
+  listSnapshots: async (id: string): Promise<InstanceSnapshot[]> => {
+    if (!window.luminaAPI?.listSnapshots) throw new Error('Disponible dans l’application de bureau.');
+    return window.luminaAPI.listSnapshots(id);
+  },
+  createSnapshot: async (id: string): Promise<InstanceSnapshot> => {
+    if (!window.luminaAPI?.createSnapshot) throw new Error('Disponible dans l’application de bureau.');
+    return window.luminaAPI.createSnapshot(id);
+  },
+  rollbackSnapshot: async (id: string, snapshotId: string): Promise<MinecraftInstance[]> => {
+    if (!window.luminaAPI?.rollbackSnapshot) throw new Error('Disponible dans l’application de bureau.');
+    return window.luminaAPI.rollbackSnapshot(id, snapshotId);
+  },
   restoreInstanceBackup: async (): Promise<{ canceled: boolean; instanceId?: string; instances?: MinecraftInstance[] }> => {
     if (!window.luminaAPI) throw new Error('La restauration est disponible dans l’application de bureau.');
     return window.luminaAPI.restoreInstanceBackup();
@@ -379,6 +393,15 @@ export const launcherBridge = {
 
   openInstanceFolder: async (instanceId: string, subFolder?: string) => {
     if (window.luminaAPI) return await window.luminaAPI.openInstanceFolder(instanceId, subFolder);
+  },
+
+  getTotalMemoryMb: async (): Promise<number | null> => {
+    return window.luminaAPI?.getTotalMemoryMb ? window.luminaAPI.getTotalMemoryMb() : null;
+  },
+
+  getInstanceContentSize: async (instanceId: string): Promise<number> => {
+    if (!window.luminaAPI?.getInstanceContentSize) throw new Error('Disponible dans l’application de bureau.');
+    return window.luminaAPI.getInstanceContentSize(instanceId);
   },
 
   getInstanceContent: async (instanceId: string): Promise<InstanceContentData> => {

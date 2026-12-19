@@ -18,6 +18,8 @@ import { LoaderVersionItem, McVersionItem, MinecraftInstance, ModLoader } from '
 import { launcherBridge } from '../services/bridge';
 
 interface CreateInstanceModalProps {
+  defaultMinRamMb: number;
+  defaultMaxRamMb: number;
   onClose: () => void;
   onCreated: (instances: MinecraftInstance[]) => void;
 }
@@ -47,7 +49,7 @@ const ICON_OPTIONS = [
   { id: 'compass', icon: Compass, label: 'Boussole' },
 ];
 
-export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClose, onCreated }) => {
+export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClose, onCreated, defaultMinRamMb, defaultMaxRamMb }) => {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [mcVersion, setMcVersion] = useState('1.21.1');
@@ -56,7 +58,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
   const [loaderVersion, setLoaderVersion] = useState('');
   const [icon, setIcon] = useState('sparkles');
   const [accentColor, setAccentColor] = useState('#6366f1');
-  const [maxRamMb, setMaxRamMb] = useState(4096);
+  const [maxRamMb, setMaxRamMb] = useState(defaultMaxRamMb || 4096);
 
   const [mcVersions, setMcVersions] = useState<McVersionItem[]>([]);
   const [loaderVersions, setLoaderVersions] = useState<LoaderVersionItem[]>([]);
@@ -126,7 +128,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
         loaderVersion,
         icon,
         accentColor,
-        minRamMb: Math.min(2048, maxRamMb),
+        minRamMb: Math.min(defaultMinRamMb || 2048, maxRamMb),
         maxRamMb,
       });
       onCreated(list);
@@ -335,7 +337,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
               type="range"
               aria-label={tr("Mémoire RAM Allouée (Max)")}
               aria-valuetext={`${maxRamMb} Mo`}
-              min={2048}
+              min={512}
               max={16384}
               step={512}
               value={maxRamMb}
@@ -343,10 +345,8 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
               style={{ width: '100%', accentColor: 'var(--accent-primary)', cursor: 'pointer' }}
             />
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-              <span>{tr("2 Go (Léger)")}</span>
-              <span>{tr("4 Go (Recommandé)")}</span>
-              <span>{tr("8 Go (Gros Modpacks)")}</span>
-              <span>{tr("16 Go (Extrême)")}</span>
+              <span>512 MiB</span>
+              <span>16 GiB</span>
             </div>
           </div>
 

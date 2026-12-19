@@ -24,6 +24,10 @@ export interface InstanceCounts {
 }
 
 export interface MinecraftInstance {
+  rolledBackAt?: string;
+  favorite?: boolean;
+  tags?: string[];
+  readiness?: 'ready' | 'not-installed' | 'configuration-changed' | 'missing-files';
   id: string;
   name: string;
   mcVersion: string;
@@ -72,6 +76,9 @@ export interface WardrobeSkin {
 }
 
 export interface LauncherSettings {
+  autoBackupsEnabled?: boolean;
+  onboardingDismissed?: boolean;
+  backupReminders?: boolean;
   language?: 'fr' | 'en';
   interfaceStyle?: 'classic' | 'refined' | 'modrinth';
   minRamMb: number;
@@ -96,6 +103,13 @@ export interface LauncherSettings {
   animationStyle?: 'glass' | 'fade' | 'rise' | 'slide' | 'scale' | 'soft' | 'spring' | 'drift' | 'reveal' | 'swift';
   backgroundStyle: 'aurora' | 'midnight' | 'nebula';
   dataPath?: string;
+}
+
+export interface InstanceSnapshot {
+  id: string;
+  instanceId: string;
+  createdAt: string;
+  reason: 'manual' | 'configuration-change' | 'before-rollback';
 }
 
 export interface AppUpdateInfo {
@@ -186,6 +200,7 @@ export interface GameLogEntry {
 }
 
 export interface GameProgressEvent {
+  unit?: 'bytes';
   instanceId: string;
   type: string;
   task: number;

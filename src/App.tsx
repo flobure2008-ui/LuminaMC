@@ -26,6 +26,9 @@ import {
   Users,
   X,
   Maximize2,
+  Star,
+  Activity,
+  Sparkles as GuideIcon,
 } from 'lucide-react';
 import {
   Account,
@@ -40,6 +43,7 @@ import {
   WardrobeSkin,
 } from './types/launcher';
 import { RepairInstanceControl } from './components/RepairInstanceControl';
+import { ActivityView, InstanceOrganizer, InstanceStorage, readinessMessage, SetupGuide } from './components/PlayerTools';
 import { launcherBridge } from './services/bridge';
 const SkinManagerView = lazy(() =>
   import('./components/SkinManagerView').then((module) => ({ default: module.SkinManagerView }))
@@ -63,7 +67,7 @@ const SettingsView = lazy(() =>
   import('./components/SettingsView').then((module) => ({ default: module.SettingsView }))
 );
 
-type NavTab = 'home' | 'instances' | 'explore' | 'skins' | 'accounts' | 'console' | 'settings';
+type NavTab = 'home' | 'instances' | 'explore' | 'skins' | 'accounts' | 'console' | 'settings' | 'activity';
 
 const getInstanceReadinessLabel = (instance: MinecraftInstance) => {
   if (instance.isInstalled) return tr("✓ Prête");
@@ -91,6 +95,12 @@ export const App: React.FC = () => {
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('');
   const [inspectingInstanceId, setInspectingInstanceId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [settingsStart, setSettingsStart] = useState<'java' | 'appearance'>('appearance');
+  const [query, setQuery] = useState('');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [instanceSort, setInstanceSort] = useState('recent');
+  const [selectedTag, setSelectedTag] = useState('');
 
   const openInstanceDetails = (instanceId: string) => {
     setSelectedInstanceId(instanceId);
@@ -132,6 +142,8 @@ export const App: React.FC = () => {
       if (data.config?.settings) {
         hydrateLanguage(data.config.settings.language);
         setSettings(data.config.settings);
+        if (data.config.settings.onboardingDismissed === false ||
+          (data.config.settings.onboardingDismissed == null && !data.instances?.length)) setShowGuide(true);
       }
       if (data.config?.accounts) setAccounts(data.config.accounts);
       if (data.config?.activeAccountId) setActiveAccountId(data.config.activeAccountId);
@@ -204,6 +216,20 @@ export const App: React.FC = () => {
   }, [settings.glassBlur, settings.glassOpacity, settings.glassTint, settings.animationSpeed]);
 
   const activeAccount = accounts.find((a) => a.id === activeAccountId) || accounts[0] || null;
+  const visibleInstances = instances.filter(i =>
+    (!favoritesOnly || i.favorite) && (!selectedTag || i.tags?.includes(selectedTag)) &&
+    [i.name, i.mcVersion, i.loader, ...(i.tags || [])].join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+  ).sort((a, b) => instanceSort === 'name' ? a.name.localeCompare(b.name) :
+    instanceSort === 'time' ? b.playtimeMinutes - a.playtimeMinutes :
+    (Date.parse(b.lastPlayed || '') || 0) - (Date.parse(a.lastPlayed || '') || 0));
+  const closeGuide = () => {
+    setShowGuide(false);
+    void launcherBridge.saveSettings({ onboardingDismissed: true }).then(setSettings).catch(() => undefined);
+  };
+  const toggleFavorite = async (instance: MinecraftInstance) => {
+    try { setInstances(await launcherBridge.updateInstance(instance.id, { favorite: !instance.favorite })); }
+    catch (error) { alert(localizeAppMessage(String(error instanceof Error ? error.message : error))); }
+  };
   const activeInstance =
     instances.find((i) => i.id === selectedInstanceId) || instances[0] || null;
   const inspectingInstance =
@@ -456,8 +482,14 @@ export const App: React.FC = () => {
             </button>
 
             <button
+              className={`nav-item ${activeNav === 'activity' ? 'active' : ''}`}
+              onClick={() => setActiveNav('activity')}
+            >
+              <Activity size={17} className="nav-icon" /><span>{tr('Activité et dépannage')}</span>
+            </button>
+            <button
               className={`nav-item ${activeNav === 'settings' ? 'active' : ''}`}
-              onClick={() => setActiveNav('settings')}
+              onClick={() => { setSettingsStart('appearance'); setActiveNav('settings'); }}
             >
               <Settings size={17} className="nav-icon" />
               <span>{tr("Paramètres")}</span>
@@ -534,6 +566,7 @@ export const App: React.FC = () => {
             {/* ============================================================== */}
             {activeNav === 'home' && (
               <div className="home-layout" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+                <div className="player-toolbar"><button className="btn btn-glass" onClick={() => setShowGuide(true)}><GuideIcon size={15} /> {tr('Guide de démarrage')}</button></div>
                 {/* Hero Banner for Active Instance */}
                 {activeInstance && (
                   <div
@@ -614,7 +647,7 @@ export const App: React.FC = () => {
                         </p>
                         {!activeInstance.isInstalled && (
                           <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 8, lineHeight: 1.5 }}>
-                            {tr("Les fichiers de jeu nécessaires ne sont pas disponibles. Téléchargez-les pour lancer cette instance.")}
+                            {readinessMessage(activeInstance)}
                           </p>
                         )}
 
@@ -984,7 +1017,10 @@ export const App: React.FC = () => {
                 {inspectingInstance ? (
                   <Suspense fallback={<div role="status">{tr("Chargement des détails de l’instance…")}</div>}>
                     <InstanceDetailView
+                      key={inspectingInstance.id + (inspectingInstance.rolledBackAt || '')}
                       instance={inspectingInstance}
+                      backupReminders={settings.backupReminders}
+                      autoBackupsEnabled={settings.autoBackupsEnabled !== false}
                       isRunning={isInstanceRunning(inspectingInstance.id)}
                       isInstalling={isInstanceInstalling(inspectingInstance.id)}
                       gameMessage={gameStateMap[inspectingInstance.id]?.message}
@@ -1014,8 +1050,11 @@ export const App: React.FC = () => {
                       </div>
                     </div>
 
+                    <InstanceOrganizer query={query} setQuery={setQuery} favorites={favoritesOnly} setFavorites={setFavoritesOnly}
+                      sort={instanceSort} setSort={setInstanceSort} tag={selectedTag} setTag={setSelectedTag} instances={instances} />
+                    {visibleInstances.length === 0 && <p role="status">{tr('Aucune instance ne correspond aux filtres.')}</p>}
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: 16 }}>
-                      {instances.map((inst) => {
+                      {visibleInstances.map((inst) => {
                         const running = isInstanceRunning(inst.id);
                         const installing = isInstanceInstalling(inst.id);
                         return (
@@ -1041,7 +1080,13 @@ export const App: React.FC = () => {
                                 <Sparkles size={22} color={inst.accentColor || '#6366f1'} />
                               </div>
                               <div style={{ flex: 1 }}>
-                                <h3 style={{ fontSize: 16, fontWeight: 700 }}>{inst.name}</h3>{inst.restoredAt && <span className="glass-pill">{tr("Copie restaurée")}</span>}
+                                <div className="instance-card-title"><h3 style={{ fontSize: 16, fontWeight: 700 }}>{inst.name}</h3>
+                                  <button className="favorite-toggle" aria-pressed={Boolean(inst.favorite)}
+                                    aria-label={inst.favorite ? tr('Retirer des favoris') : tr('Ajouter aux favoris')}
+                                    title={inst.favorite ? tr('Retirer des favoris') : tr('Ajouter aux favoris')} onClick={() => void toggleFavorite(inst)}>
+                                    <Star size={16} fill={inst.favorite ? 'currentColor' : 'none'} />
+                                  </button></div>{inst.restoredAt && <span className="glass-pill">{tr("Copie restaurée")}</span>}
+                                {(inst.tags || []).map(t => <span className="glass-pill" key={t}>{t}</span>)}
                                 <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
                                   <span className="glass-pill mono" style={{ fontSize: 10.5 }}>
                                     MC {inst.mcVersion}
@@ -1062,6 +1107,7 @@ export const App: React.FC = () => {
                                 <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 8 }}>
                                   {inst.description}
                                 </p>
+                                {inst.lastPlayed && <p className="instance-last-played">{tr('Dernière partie')} · {new Date(inst.lastPlayed).toLocaleDateString()}</p>}
                               </div>
                             </div>
 
@@ -1152,6 +1198,7 @@ export const App: React.FC = () => {
                         );
                       })}
                     </div>
+                    <InstanceStorage instances={instances} />
                   </div>
                 )}
               </>
@@ -1209,6 +1256,13 @@ export const App: React.FC = () => {
             {/* ============================================================== */}
             {/* TAB: LIVE CONSOLE LOGS */}
             {/* ============================================================== */}
+            {activeNav === 'activity' && <ActivityView instances={instances} progress={gameProgressMap} states={gameStateMap}
+              catalog={catalogProgressMap} java={javaProgress} onCancel={async id => Boolean(await launcherBridge.cancelInstanceInstall(id))}
+              onRetry={id => { if (instances.find(i => i.id === id)?.isInstalled) void handleLaunch(id); else void handleInstall(id); }}
+              onDetails={id => { openInstanceDetails(id); setActiveNav('instances'); }}
+              onDismiss={id => setGameStateMap(current => { const next = { ...current }; delete next[id]; return next; })}
+              onJava={() => { setSettingsStart('java'); setActiveNav('settings'); }}
+              onConsole={() => setActiveNav('console')} />}
             {activeNav === 'console' && (
               <Suspense fallback={<div role="status">{tr("Chargement de la console…")}</div>}>
                 <ConsoleLogsView
@@ -1226,6 +1280,7 @@ export const App: React.FC = () => {
               <Suspense fallback={<div role="status">{tr("Chargement des paramètres…")}</div>}>
                 <SettingsView
                   settings={settings}
+                  initialSection={settingsStart}
                   javaProgress={javaProgress}
                   onSettingsUpdated={setSettings}
                 />
@@ -1237,9 +1292,14 @@ export const App: React.FC = () => {
       </div>
 
       {/* Create Instance Modal */}
+      {showGuide && <SetupGuide hasAccount={Boolean(activeAccount)} hasInstances={instances.length > 0}
+        onClose={closeGuide} onNavigate={page => { closeGuide(); if (page === 'settings') setSettingsStart('java'); setActiveNav(page); }}
+        onCreate={() => { closeGuide(); setShowCreateModal(true); }} />}
       {showCreateModal && (
         <Suspense fallback={<div role="status">{tr("Chargement du formulaire…")}</div>}>
           <CreateInstanceModal
+            defaultMinRamMb={settings.minRamMb}
+            defaultMaxRamMb={settings.maxRamMb}
             onClose={() => setShowCreateModal(false)}
             onCreated={(newList) => {
               setInstances(newList);

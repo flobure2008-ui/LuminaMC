@@ -27,6 +27,7 @@ import { launcherBridge } from '../services/bridge';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface SettingsViewProps {
+  initialSection?: 'java' | 'appearance';
   settings: LauncherSettings;
   javaProgress: JavaProgressEvent | null;
   onSettingsUpdated: (s: LauncherSettings) => void;
@@ -52,10 +53,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   javaProgress,
   onSettingsUpdated,
+  initialSection = 'appearance',
 }) => {
   const { language, setLanguage, saveError } = useLocale();
-  const [section, setSection] = useState<'general' | 'appearance' | 'animations' | 'accessibility' | 'java'>('appearance');
+  const [section, setSection] = useState<'general' | 'appearance' | 'animations' | 'accessibility' | 'java'>(initialSection);
   const [form, setForm] = useState<LauncherSettings>(settings);
+  const [totalMemoryMb, setTotalMemoryMb] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    void launcherBridge.getTotalMemoryMb().then(mb => { if (active) setTotalMemoryMb(mb); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
   const [appearanceDraft, setAppearanceDraft] = useState(settings);
   const [appearanceError, setAppearanceError] = useState(false);
   const [applyingAppearance, setApplyingAppearance] = useState(false);
@@ -519,6 +527,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <option value="en" lang="en">English</option>
         </CustomSelect>
       </section>
+      <section className="glass-card player-panel">
+        <div className="settings-motion"><div><strong>{tr('Sauvegardes automatiques')}</strong>
+          <p>{tr('Copier l’instance avant un changement de version ou de modloader. Les copies occupent de l’espace disque.')}</p></div>
+          <button type="button" className={`glass-switch ${form.autoBackupsEnabled !== false ? 'checked' : ''}`}
+            role="switch" aria-label={tr('Sauvegardes automatiques')} aria-checked={form.autoBackupsEnabled !== false}
+            onClick={() => void handleSave(undefined, { autoBackupsEnabled: form.autoBackupsEnabled === false })}><span className="glass-switch-thumb" /></button>
+        </div>
+      </section>
+      <section className="glass-card player-panel">
+        <div className="settings-motion"><div><strong>{tr('Rappels de sauvegarde')}</strong>
+          <p>{tr('Afficher un rappel avant de changer la version ou le modloader d’une instance.')}</p></div>
+          <button type="button" className={`glass-switch ${form.backupReminders !== false ? 'checked' : ''}`}
+            role="switch" aria-label={tr('Rappels de sauvegarde')} aria-checked={form.backupReminders !== false}
+            onClick={() => void handleSave(undefined, { backupReminders: form.backupReminders === false })}><span className="glass-switch-thumb" /></button>
+        </div>
+      </section>
       {/* Default Launch Settings & CurseForge Key */}
       <form
         onSubmit={(e) => handleSave(e)}
@@ -533,6 +557,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
+        {totalMemoryMb !== null && <div className="player-panel">
+          <strong>{tr('Profils de mémoire')}</strong>
+          <p>{tr('Choisissez une limite pour les nouvelles instances. Enregistrez ensuite les réglages.')}</p>
+          <div className="player-toolbar">
+            {([['Économe', 2048], ['Équilibré', 4096], ['Haute performance', 8192]] as const).map(([label, target]) => {
+              const mb = Math.max(512, Math.min(target, Math.floor(totalMemoryMb / 2 / 512) * 512));
+              return <button key={label} type="button" className="btn btn-glass"
+                onClick={() => setForm(current => ({ ...current, minRamMb: Math.min(current.minRamMb, mb), maxRamMb: mb }))}>
+                {tr(label)} · {mb} MiB
+              </button>;
+            })}
+          </div>
+        </div>}
+
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
           <div className="glass-card" style={{ padding: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
@@ -542,11 +580,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <input
               type="range"
-              min={2048}
+              min={512}
               max={16384}
               step={512}
               value={form.maxRamMb}
-              onChange={(e) => setForm({ ...form, maxRamMb: Number(e.target.value) })}
+              onChange={(e) => { const maxRamMb = Number(e.target.value); setForm({ ...form, maxRamMb, minRamMb: Math.min(form.minRamMb, maxRamMb) }); }}
               style={{ width: '100%', accentColor: 'var(--accent-primary)' }}
             />
           </div>
