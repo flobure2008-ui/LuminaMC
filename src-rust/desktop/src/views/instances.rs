@@ -71,39 +71,7 @@ pub fn render(ui: &mut egui::Ui, state: &mut LauncherAppState, tokens: &ThemeTok
         });
         ui.add_space(tokens.panel_gap);
     }
-    let progress = match &state.install_state {
-        InstallTaskState::Running {
-            instance_name,
-            mc_version,
-            progress,
-            ..
-        } => Some(format!(
-            "{} · {} — {} ({}/{})",
-            instance_name, mc_version, progress.message, progress.completed, progress.total
-        )),
-        InstallTaskState::Succeeded {
-            instance_id,
-            report,
-        } => Some(format!(
-            "{}: {} verified, {} repaired",
-            instance_id, report.verified, report.repaired
-        )),
-        InstallTaskState::Canceled {
-            instance_id,
-            message,
-        } => Some(format!("{instance_id}: {message}")),
-        InstallTaskState::Failed { instance_id, error } => Some(format!("{instance_id}: {error}")),
-        InstallTaskState::Idle => None,
-    };
-    if let Some(message) = progress {
-        card_frame(tokens).show(ui, |ui| {
-            ui.label(message);
-            if state.install_state.is_running() && ui.button("Cancel download").clicked() {
-                state.cancel_active_install();
-            }
-        });
-        ui.add_space(tokens.panel_gap);
-    }
+    download_status(ui, state, tokens);
 
     // Search & refresh toolbar
     card_frame(tokens).show(ui, |ui| {
@@ -464,4 +432,50 @@ fn meta_row(ui: &mut egui::Ui, tokens: &ThemeTokens, label: &str, value: &str) {
             .color(tokens.text_primary),
     );
     ui.end_row();
+}
+
+pub(super) fn download_status(
+    ui: &mut egui::Ui,
+    state: &mut LauncherAppState,
+    tokens: &ThemeTokens,
+) {
+    let progress = match &state.install_state {
+        InstallTaskState::Running {
+            instance_name,
+            mc_version,
+            progress,
+            ..
+        } => Some(format!(
+            "{} · {} — {} ({}/{})",
+            instance_name, mc_version, progress.message, progress.completed, progress.total
+        )),
+        InstallTaskState::Succeeded {
+            instance_id,
+            report,
+        } => Some(format!(
+            "{}: {} verified, {} repaired",
+            instance_id, report.verified, report.repaired
+        )),
+        InstallTaskState::Canceled {
+            instance_id,
+            message,
+        } => Some(format!("{instance_id}: {message}")),
+        InstallTaskState::Failed { instance_id, error } => Some(format!("{instance_id}: {error}")),
+        InstallTaskState::Idle => None,
+    };
+    if let Some(message) = progress {
+        card_frame(tokens).show(ui, |ui| {
+            ui.label(message);
+            if let InstallTaskState::Running { progress, .. } = &state.install_state
+                && progress.total > 0
+            {
+                let fraction = progress.completed as f32 / progress.total as f32;
+                ui.add(egui::ProgressBar::new(fraction.clamp(0., 1.)).show_percentage());
+            }
+            if state.install_state.is_running() && ui.button("Cancel download").clicked() {
+                state.cancel_active_install();
+            }
+        });
+        ui.add_space(tokens.panel_gap);
+    }
 }

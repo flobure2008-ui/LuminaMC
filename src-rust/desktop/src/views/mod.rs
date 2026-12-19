@@ -192,8 +192,8 @@ pub fn render_shell(
                             disabled_unmigrated_button(
                                 ui,
                                 tokens,
-                                "Launch / Download",
-                                "Launching and installing instances are not migrated to Rust yet.",
+                                "Launch game",
+                                "Launching Minecraft is not migrated to Rust yet.",
                             );
                         } else {
                             ui.label(
@@ -254,6 +254,7 @@ pub fn render_shell(
             }
 
             egui::ScrollArea::vertical()
+                .id_salt(format!("stage-{:?}", state.active_screen))
                 .auto_shrink([false, false])
                 .show(ui, |ui| match state.active_screen {
                     NavScreen::Home => home::render(ui, state, tokens),

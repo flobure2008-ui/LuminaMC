@@ -1,354 +1,260 @@
-use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, Stroke};
+use crate::state::{InstanceOrigin, LauncherAppState, NavScreen, SettingsSection};
+use crate::theme::{ThemeTokens, card_frame, hero_frame, parse_hex_color};
+use eframe::egui::{self, Button, RichText, Stroke, Ui, vec2};
 
-use crate::state::{LauncherAppState, NavScreen};
-use crate::theme::{
-    ThemeTokens, card_frame, disabled_unmigrated_button, hero_frame, parse_hex_color, pill,
-};
+fn create(state: &mut LauncherAppState) {
+    state.active_screen = NavScreen::Instances;
+    state.show_create_vanilla_panel = true;
+    if state.catalog_versions.is_empty()
+        && !matches!(state.catalog_status, crate::state::CatalogStatus::Loading)
+    {
+        state.start_fetch_version_catalog();
+    }
+}
 
-pub fn render(ui: &mut egui::Ui, state: &mut LauncherAppState, tokens: &ThemeTokens) {
-    ui.add_space(2.0);
-
-    // Read-only safety banner
-    Frame::new()
-        .fill(tokens.accent_primary.gamma_multiply(0.12))
-        .stroke(Stroke::new(1.0, tokens.accent_primary.gamma_multiply(0.35)))
-        .corner_radius(CornerRadius::same(tokens.control_radius))
-        .inner_margin(Margin::symmetric(14, 10))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new("READ-ONLY EXPERIMENTAL BUILD")
-                        .size(11.0)
-                        .strong()
-                        .color(tokens.accent_secondary),
+fn hero(ui: &mut Ui, state: &mut LauncherAppState, t: &ThemeTokens) {
+    let selected = state.selected_instance().cloned();
+    let active = selected.as_ref();
+    let accent = active.map_or(t.accent_primary, |i| {
+        parse_hex_color(&i.accent_color, t.accent_primary)
+    });
+    hero_frame(t, accent).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.set_min_height(166.);
+        let id = egui::Id::unique("home_landscape");
+        let ctx = ui.ctx().clone();
+        let texture = ctx
+            .data(|d| d.get_temp::<egui::TextureHandle>(id))
+            .or_else(|| {
+                let img = image::load_from_memory(include_bytes!(
+                    "../../../../public/skin-studio-background.png"
+                ))
+                .ok()?
+                .into_rgba8();
+                let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                    [img.width() as usize, img.height() as usize],
+                    img.as_raw(),
                 );
-                ui.label(
-                    egui::RichText::new(
-                        "Instance metadata is read safely without modifying worlds, mods, accounts, or legacy settings.",
-                    )
-                    .size(12.5)
-                    .color(tokens.text_secondary),
-                );
+                let handle = ctx.load_texture("landscape", pixels, egui::TextureOptions::LINEAR);
+                ctx.data_mut(|d| d.insert_temp(id, handle.clone()));
+                Some(handle)
             });
-        });
-
-    ui.add_space(tokens.panel_gap);
-
-    // Hero card for active instance
-    if let Some(active) = state.selected_instance().cloned() {
-        let inst_accent = parse_hex_color(&active.accent_color, tokens.accent_primary);
-        hero_frame(tokens, inst_accent).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                pill(
-                    ui,
-                    &format!("MINECRAFT {}", active.mc_version),
-                    inst_accent.gamma_multiply(0.24),
-                    inst_accent.gamma_multiply(0.55),
-                    Color32::WHITE,
-                    20,
-                );
-                let loader_text = if active.loader_version.is_empty() {
-                    active.loader.to_ascii_uppercase()
-                } else {
-                    format!(
-                        "{} {}",
-                        active.loader.to_ascii_uppercase(),
-                        active.loader_version
-                    )
-                };
-                pill(
-                    ui,
-                    &loader_text,
-                    tokens.card_elevated,
-                    tokens.border_subtle,
-                    tokens.text_primary,
-                    20,
-                );
-                if active.is_installed {
-                    pill(
-                        ui,
-                        "Installed (read-only)",
-                        tokens.success.gamma_multiply(0.18),
-                        tokens.success.gamma_multiply(0.45),
-                        tokens.success,
-                        20,
-                    );
-                } else {
-                    pill(
-                        ui,
-                        "Download / Install needed",
-                        tokens.warning.gamma_multiply(0.18),
-                        tokens.warning.gamma_multiply(0.45),
-                        tokens.warning,
-                        20,
-                    );
-                }
-                pill(
-                    ui,
-                    &format!("{:.1} GB RAM", active.max_ram_mb as f32 / 1024.0),
-                    tokens.card_elevated,
-                    tokens.border_subtle,
-                    tokens.text_secondary,
-                    20,
-                );
-                pill(
-                    ui,
-                    &format!("{} min played", active.playtime_minutes),
-                    tokens.card_elevated,
-                    tokens.border_subtle,
-                    tokens.text_secondary,
-                    20,
-                );
-            });
-
-            ui.add_space(12.0);
+        if let Some(texture) = texture {
+            let rect = egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 166.));
+            let h = (166. / rect.width() * 0.75).min(1.);
+            egui::Image::new(&texture)
+                .uv(egui::Rect::from_min_size(
+                    egui::pos2(0., 0.46 - h / 2.),
+                    vec2(1., h),
+                ))
+                .corner_radius(t.control_radius)
+                .tint(egui::Color32::from_gray(148))
+                .paint_at(ui, rect);
+        }
+        egui::Frame::new().inner_margin(14).show(ui, |ui| {
             ui.label(
-                egui::RichText::new(&active.name)
-                    .size(26.0)
-                    .strong()
-                    .color(tokens.text_primary),
+                RichText::new(if active.is_some() {
+                    "SELECTED INSTANCE"
+                } else {
+                    "GET STARTED"
+                })
+                .size(11.)
+                .strong()
+                .color(egui::Color32::WHITE),
             );
-            if !active.description.is_empty() {
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(&active.description)
-                        .size(13.5)
-                        .color(tokens.text_secondary),
-                );
+            if let Some(i) = active {
+                ui.add(egui::Label::new(RichText::new(&i.name).size(24.).strong()).truncate())
+                    .on_hover_text(&i.name);
+                ui.label(format!(
+                    "Minecraft {}  ·  {} {}  ·  {:.1} GB RAM",
+                    i.mc_version,
+                    i.loader,
+                    i.loader_version,
+                    i.max_ram_mb as f32 / 1024.
+                ));
+                ui.label(format!(
+                    "{} mods  ·  {} shaders  ·  {} worlds  ·  {} min played",
+                    i.counts.mods, i.counts.shaders, i.counts.worlds, i.playtime_minutes
+                ));
+                ui.add_space(8.);
+                let writable = state.selected_instance_origin()
+                    == Some(InstanceOrigin::RustWorkspace)
+                    && i.loader == "vanilla";
+                let action = if i.is_installed {
+                    "Verify and repair"
+                } else {
+                    "Download game files"
+                };
+                ui.horizontal_wrapped(|ui| {
+                    if writable
+                        && ui
+                            .add_enabled(
+                                !state.install_state.is_running(),
+                                Button::new(RichText::new(action).strong())
+                                    .fill(t.accent_primary)
+                                    .min_size(vec2(150., 34.)),
+                            )
+                            .clicked()
+                    {
+                        state.start_install_or_repair_selected();
+                    }
+                    if ui
+                        .add(Button::new("Instance details").min_size(vec2(120., 34.)))
+                        .clicked()
+                    {
+                        state.instance_search.clear();
+                        state.active_screen = NavScreen::Instances;
+                    }
+                });
+            } else {
+                ui.heading("Set up Minecraft");
+                ui.label("Create a Vanilla instance or choose an existing folder below.");
+                ui.add_space(12.);
+                if ui
+                    .add_enabled(
+                        !state.install_state.is_running(),
+                        Button::new("Create instance")
+                            .fill(t.accent_primary)
+                            .min_size(vec2(150., 34.)),
+                    )
+                    .clicked()
+                {
+                    create(state);
+                }
             }
+        });
+    });
+}
 
-            ui.add_space(14.0);
-            ui.horizontal_wrapped(|ui| {
-                for (label, count) in [
-                    ("Mods", active.counts.mods),
-                    ("Shaders", active.counts.shaders),
-                    ("Resource Packs", active.counts.resourcepacks),
-                    ("Datapacks", active.counts.datapacks),
-                    ("Worlds", active.counts.worlds),
-                    ("Screenshots", active.counts.screenshots),
-                ] {
-                    pill(
-                        ui,
-                        &format!("{count} {label}"),
-                        tokens.card_fill,
-                        tokens.border_subtle,
-                        tokens.text_secondary,
-                        tokens.control_radius,
-                    );
-                }
+fn setup(ui: &mut Ui, state: &mut LauncherAppState, t: &ThemeTokens) {
+    card_frame(t).show(ui,|ui|{
+        ui.set_min_width(ui.available_width());
+        ui.set_min_height(174.);
+        ui.heading("Launch checklist");
+        ui.separator();
+        let java = match &state.java_candidates {
+            None=>"Unchecked",
+            Some(paths) if paths.is_empty()=>"None found",
+            Some(_)=>"Found · unverified",
+        };
+        let files=match state.selected_instance(){
+            None=>"No instance",
+            Some(i) if matches!(&state.install_state,crate::state::InstallTaskState::Running{instance_id,..} if instance_id==&i.id)=>"In progress",
+            Some(i) if i.is_installed=>"Marked installed",
+            Some(_)=>"Not installed",
+        };
+        for (label,value) in [("Account","Unavailable"),("Java",java),("Game files",files)]{
+            ui.horizontal(|ui|{
+                ui.strong(label);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.colored_label(t.text_secondary,value);});
             });
+        }
+        if ui.button("Check Java paths").clicked(){state.java_candidates=Some(luminamc_core::discover_java_from_environment());}
+        ui.label(RichText::new("Use the existing launcher to sign in and play.").size(12.).color(t.warning));
+    });
+}
 
-            ui.add_space(16.0);
-            ui.separator();
-            ui.add_space(10.0);
-
-            ui.horizontal_wrapped(|ui| {
-                disabled_unmigrated_button(
-                    ui,
-                    tokens,
-                    "Launch Game",
-                    "Minecraft Java process launching and authentication are not migrated to Rust yet.",
-                );
-                disabled_unmigrated_button(
-                    ui,
-                    tokens,
-                    "Download / Repair",
-                    "Official Mojang/modloader downloading and file repair are not migrated to Rust yet.",
-                );
-                if ui.button("Inspect Metadata ->").clicked() {
-                    state.active_screen = NavScreen::Instances;
-                }
-            });
+pub fn render(ui: &mut Ui, state: &mut LauncherAppState, t: &ThemeTokens) {
+    ui.label(RichText::new("Home").size(26.).strong());
+    ui.colored_label(
+        t.text_secondary,
+        "Manage Vanilla downloads here. Existing launcher profiles stay read-only.",
+    );
+    ui.add_space(8.);
+    let width = ui.available_width();
+    if width >= 740. {
+        ui.horizontal_top(|ui| {
+            let left = width * 0.57;
+            ui.allocate_ui_with_layout(
+                vec2(left, 0.),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| hero(ui, state, t),
+            );
+            ui.vertical(|ui| setup(ui, state, t));
         });
     } else {
-        card_frame(tokens).show(ui, |ui| {
-            ui.label(
-                egui::RichText::new("No Minecraft instances discovered yet")
-                    .size(18.0)
-                    .strong(),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(format!(
-                    "Checked read-only path: {}",
-                    state.active_instances_root().display()
-                ))
-                .size(12.5)
-                .color(tokens.text_secondary),
-            );
-            if let Some(diag) = &state.instance_scan.diagnostic {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(diag).size(12.5).color(tokens.warning));
-            }
-            ui.add_space(10.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Refresh Read-Only Scan").clicked() {
-                    state.refresh_instances();
-                }
-                if ui.button("Configure Instances Path in Settings").clicked() {
-                    state.active_screen = NavScreen::Settings;
-                    state.settings_section = crate::state::SettingsSection::General;
-                }
-            });
-        });
+        hero(ui, state, t);
+        setup(ui, state, t);
     }
-
-    ui.add_space(tokens.panel_gap);
-
-    // Quick Ecosystem Hub (Disabled — Not Migrated Yet)
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("Quick Catalog — Modrinth & CurseForge")
-                .size(16.0)
-                .strong(),
-        );
-        ui.label(
-            egui::RichText::new("(Not migrated yet)")
-                .size(12.0)
-                .color(tokens.text_muted),
-        );
-    });
-    ui.add_space(6.0);
-
-    ui.columns(5, |columns| {
-        let categories = [
-            ("Mods", "Fabric, NeoForge, Forge, Quilt"),
-            ("Shaders", "Iris, Complementary, BSL"),
-            ("Resource Packs", "HD, PBR, Faithless"),
-            ("Datapacks", "Terralith, Structures"),
-            ("Modpacks", ".mrpack & CurseForge"),
-        ];
-        for (idx, (title, sub)) in categories.iter().enumerate() {
-            Frame::new()
-                .fill(tokens.card_fill.gamma_multiply(0.75))
-                .stroke(Stroke::new(1.0, tokens.border_subtle))
-                .corner_radius(CornerRadius::same(tokens.card_radius))
-                .inner_margin(Margin::same(12))
-                .show(&mut columns[idx], |ui| {
-                    ui.set_min_height(74.0);
-                    ui.label(
-                        egui::RichText::new(*title)
-                            .size(13.5)
-                            .strong()
-                            .color(tokens.text_secondary),
-                    );
-                    ui.label(
-                        egui::RichText::new(*sub)
-                            .size(11.0)
-                            .color(tokens.text_muted),
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new("Disabled: not migrated yet")
-                            .size(10.5)
-                            .color(tokens.warning),
-                    );
-                });
+    ui.add_space(t.panel_gap);
+    super::instances::download_status(ui, state, t);
+    ui.horizontal_wrapped(|ui| {
+        ui.heading(format!(
+            "My instances ({})",
+            state.instance_scan.instances.len()
+        ));
+        if !state.instance_scan.instances.is_empty()
+            && ui
+                .add_enabled(
+                    !state.install_state.is_running(),
+                    Button::new("Create instance"),
+                )
+                .clicked()
+        {
+            create(state);
+        }
+        if ui.button("Refresh").clicked() {
+            state.refresh_instances_with_notice();
+        }
+        if ui.button("View all").clicked() {
+            state.instance_search.clear();
+            state.active_screen = NavScreen::Instances;
         }
     });
-
-    ui.add_space(tokens.panel_gap);
-
-    // Discovered instances quick-pick list
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(format!(
-                "Discovered Instances ({})",
-                state.instance_scan.instances.len()
-            ))
-            .size(16.0)
-            .strong(),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            disabled_unmigrated_button(
-                ui,
-                tokens,
-                "New Instance",
-                "Instance creation is not migrated to Rust yet.",
-            );
-            if ui.button("Refresh").clicked() {
-                state.refresh_instances();
-            }
-        });
-    });
-    ui.add_space(8.0);
-
-    if !state.instance_scan.instances.is_empty() {
-        let instances = state.instance_scan.instances.clone();
-        let selected_id = state.selected_instance_id.clone();
-
-        for chunk in instances.chunks(2) {
-            ui.columns(2, |cols| {
-                for (i, inst) in chunk.iter().enumerate() {
-                    let is_selected = selected_id.as_deref() == Some(inst.id.as_str());
-                    let inst_accent = parse_hex_color(&inst.accent_color, tokens.accent_primary);
-                    let border = if is_selected {
-                        Stroke::new(1.5, inst_accent)
+    let count = (width / 205.).floor().clamp(1., 4.) as usize;
+    let mut choice = None;
+    ui.columns(count, |cols| {
+        for (col, i) in cols.iter_mut().zip(&state.instance_scan.instances) {
+            let selected = state.selected_instance().is_some_and(|s| s.id == i.id);
+            let name = format!("{}\n{}  ·  {}", i.name, i.mc_version, i.loader);
+            let button = Button::new(name)
+                .wrap()
+                .fill(if selected {
+                    t.card_elevated
+                } else {
+                    t.card_fill
+                })
+                .stroke(Stroke::new(
+                    1.,
+                    if selected {
+                        t.accent_secondary
                     } else {
-                        Stroke::new(1.0, tokens.border_subtle)
-                    };
-                    Frame::new()
-                        .fill(if is_selected {
-                            tokens.card_elevated
-                        } else {
-                            tokens.card_fill
-                        })
-                        .stroke(border)
-                        .corner_radius(CornerRadius::same(tokens.card_radius))
-                        .inner_margin(Margin::same(tokens.card_padding))
-                        .show(&mut cols[i], |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new(&inst.name)
-                                        .size(15.0)
-                                        .strong()
-                                        .color(tokens.text_primary),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if is_selected {
-                                            pill(
-                                                ui,
-                                                "Selected",
-                                                inst_accent.gamma_multiply(0.22),
-                                                inst_accent.gamma_multiply(0.6),
-                                                Color32::WHITE,
-                                                12,
-                                            );
-                                        }
-                                    },
-                                );
-                            });
-                            ui.add_space(4.0);
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "MC {} · {} · {} mods · {} worlds",
-                                    inst.mc_version,
-                                    inst.loader,
-                                    inst.counts.mods,
-                                    inst.counts.worlds
-                                ))
-                                .size(12.0)
-                                .color(tokens.text_secondary),
-                            );
-                            ui.add_space(10.0);
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .button(if is_selected { "Selected" } else { "Select" })
-                                    .clicked()
-                                {
-                                    state.select_instance(&inst.id);
-                                }
-                                if ui.button("Details").clicked() {
-                                    state.select_instance(&inst.id);
-                                    state.active_screen = NavScreen::Instances;
-                                }
-                            });
-                        });
-                }
-            });
-            ui.add_space(8.0);
+                        t.border_subtle
+                    },
+                ))
+                .corner_radius(t.control_radius);
+            if col
+                .add_sized([col.available_width(), 64.], button)
+                .on_hover_text(&i.name)
+                .clicked()
+            {
+                choice = Some(i.id.clone());
+            }
         }
+    });
+    if let Some(id) = choice {
+        state.select_instance(&id);
     }
+    ui.add_space(t.panel_gap);
+    ui.heading("Quick access");
+    ui.columns(3, |cols| {
+        for (col, (label, section)) in cols.iter_mut().zip([
+            ("Java & updates", SettingsSection::Migration),
+            ("Memory & folders", SettingsSection::General),
+            ("Appearance", SettingsSection::Appearance),
+        ]) {
+            if col
+                .add_sized(
+                    [col.available_width(), 48.],
+                    Button::new(label)
+                        .fill(t.card_fill)
+                        .corner_radius(t.control_radius),
+                )
+                .clicked()
+            {
+                state.settings_section = section;
+                state.active_screen = NavScreen::Settings;
+            }
+        }
+    });
 }

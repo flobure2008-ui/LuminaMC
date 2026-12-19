@@ -826,6 +826,41 @@ mod tests {
     }
 
     #[test]
+    fn home_fits_stacked_and_side_by_side_layouts() {
+        use eframe::egui;
+        let temp = TempDirGuard::new("home-layout");
+        let instances = temp.0.join("instances");
+        seed_fixture_instances(&instances);
+        let mut state =
+            LauncherAppState::load_from_paths(temp.0.join("LuminaRust/settings.json"), instances);
+        let tokens = crate::theme::ThemeTokens::from_settings(&state.settings);
+        let ctx = egui::Context::default();
+        crate::theme::apply_egui_theme(&ctx, &tokens);
+        for width in [540., 740., 884., 1200.] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 900.),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let available = ui.available_width();
+                crate::views::home::render(ui, &mut state, &tokens);
+                assert!(
+                    ui.min_rect().width() <= available + 1.,
+                    "overflow at {width}: {:?}",
+                    ui.min_rect()
+                );
+                if width >= 884. {
+                    assert!(ui.min_rect().height() < 660.);
+                }
+            });
+            output.textures_delta.clear();
+        }
+    }
+
+    #[test]
     fn loads_instances_and_persists_appearance_without_touching_legacy_config() {
         let temp = TempDirGuard::new("appearance");
         let legacy_data = temp.0.join("LuminaData");
