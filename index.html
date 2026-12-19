@@ -7,10 +7,15 @@
     <title>LuminaMC — Minimalist Glass Minecraft Launcher</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-  </head>
+    <link media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+#boot-screen{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:#07090e;color:#eaf3ff;font:600 16px system-ui,sans-serif;z-index:9999;pointer-events:none}
+#boot-screen img{width:56px;height:56px;animation:boot-in 420ms ease-out both}
+@keyframes boot-in{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){#boot-screen img{animation:none}}
+</style></head>
   <body>
-    <div id="root"></div>
+    <div id="boot-screen" aria-hidden="true"><img src="./icon.png" alt=""/><span>LuminaMC</span></div><div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

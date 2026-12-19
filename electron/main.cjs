@@ -1,5 +1,5 @@
 const { javaExecutableName, javaHomeExecutable, systemJavaRoots, systemJavaCandidate } = require('./java-platform.cjs');
-const { syncMinecraftSkin } = require('./skin-sync.cjs');
+const syncMinecraftSkin = (...args) => require('./skin-sync.cjs').syncMinecraftSkin(...args);
 const { app, BrowserWindow, ipcMain, shell, nativeImage, dialog: nativeDialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -7,15 +7,19 @@ const crypto = require('crypto');
 const https = require('https');
 const http = require('http');
 const { execFile, spawn } = require('child_process');
-const AdmZip = require('adm-zip');
+// Archive support is loaded only when an archive action is requested.
+const loadAdmZip = () => require('adm-zip');
 const { publicVersion, instanceDirectory, instanceMetadata, officialFetch } = require('./instance-boundary.cjs');
 const { resolveContainedPath } = require('./path-utils.cjs');
-const { backupInstanceDirectory, restoreInstanceDirectory } = require('./instance-backup.cjs');
-const { installDownload, runInstallPool, installManifest } = require('./install-download.cjs');
+const backupInstanceDirectory = (...args) => require('./instance-backup.cjs').backupInstanceDirectory(...args);
+const restoreInstanceDirectory = (...args) => require('./instance-backup.cjs').restoreInstanceDirectory(...args);
+const installDownload = (...args) => require('./install-download.cjs').installDownload(...args);
+const runInstallPool = (...args) => require('./install-download.cjs').runInstallPool(...args);
+const installManifest = (...args) => require('./install-download.cjs').installManifest(...args);
 const { pipeline } = require('stream/promises');
 const { Readable, Transform } = require('stream');
-const { checkForUpdates } = require('./updater.cjs');
-const { repairInstance: verifyAndRepair } = require('./instance-repair.cjs');
+const checkForUpdates = (...args) => require('./updater.cjs').checkForUpdates(...args);
+const verifyAndRepair = (...args) => require('./instance-repair.cjs').repairInstance(...args);
 const { localizeDialog, setLauncherLanguage } = require('./locale.cjs');
 const dialog = localizeDialog(nativeDialog);
 
@@ -1681,7 +1685,7 @@ async function installCatalogModpack(item) {
 }
 
 async function extractAndCreateModpackInstance(archivePath, catalogItem = null) {
-  const zip = new AdmZip(archivePath);
+  const zip = new (loadAdmZip())(archivePath);
   const indexEntry = zip.getEntry('modrinth.index.json');
 
   if (!indexEntry) {
@@ -1951,7 +1955,7 @@ ipcMain.handle('java:install', async (_e, majorVersion = 21) => {
   }
   fs.mkdirSync(extractDir, { recursive: true });
 
-  const zip = new AdmZip(zipPath);
+  const zip = new (loadAdmZip())(zipPath);
   zip.extractAllTo(extractDir, true);
   try {
     fs.unlinkSync(zipPath);
@@ -2213,7 +2217,7 @@ function ensureNativesLayoutAndExtract(nativesDir, nativeJarPaths = []) {
   for (const jarPath of nativeJarPaths) {
     if (!fs.existsSync(jarPath)) continue;
     try {
-      const zip = new AdmZip(jarPath);
+      const zip = new (loadAdmZip())(jarPath);
       for (const entry of zip.getEntries()) {
         if (!entry.isDirectory && entry.entryName.toLowerCase().endsWith('.dll')) {
           const dllName = path.basename(entry.entryName);
@@ -2346,7 +2350,7 @@ async function resolveOrInstallJavaForInstance(instance, instanceId, cfg, versio
 
   if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
   fs.mkdirSync(extractDir, { recursive: true });
-  new AdmZip(zipPath).extractAllTo(extractDir, true);
+  new (loadAdmZip())(zipPath).extractAllTo(extractDir, true);
   try {
     fs.unlinkSync(zipPath);
   } catch {}
