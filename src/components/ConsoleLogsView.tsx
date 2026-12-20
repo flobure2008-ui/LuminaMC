@@ -48,7 +48,7 @@ export const ConsoleLogsView: React.FC<ConsoleLogsViewProps> = ({ logs, instance
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100%' }}>
       {/* Toolbar */}
       <div
-        className="glass-card"
+        className="glass-card console-toolbar"
         style={{
           padding: '14px 18px',
           display: 'flex',
@@ -58,9 +58,9 @@ export const ConsoleLogsView: React.FC<ConsoleLogsViewProps> = ({ logs, instance
           flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
           <Terminal size={18} color="var(--accent-secondary)" />
-          <div style={{ position: 'relative', flex: 1, maxWidth: 320 }}>
+          <div style={{ position: 'relative', flex: 1, maxWidth: 320, minWidth: 0 }}>
             <Search
               size={14}
               style={{

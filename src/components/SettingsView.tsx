@@ -571,7 +571,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>}
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+        <div className="responsive-fields" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
           <div className="glass-card" style={{ padding: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
               <span style={{ fontSize: 12.5, fontWeight: 600 }}>{tr("RAM Maximale par défaut")}</span>
@@ -599,7 +599,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 14, alignItems: 'end' }}>
+        <div className="responsive-fields" style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 14, alignItems: 'end' }}>
           <div>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
               <Key size={13} color="var(--curseforge)" />{" " + tr("Clé API CurseForge Studio (Optionnel — une clé intégrée est déjà active)")}</label>

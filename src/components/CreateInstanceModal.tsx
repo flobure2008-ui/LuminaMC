@@ -153,7 +153,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           {/* Name & Icon */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12 }}>
+          <div className="responsive-fields" style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12 }}>
             <div>
               <label htmlFor="new-instance-name" style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Nom de l’instance")}</label>
               <input
@@ -166,7 +166,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Couleur")}</label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, height: 39 }}>
+              <div className="instance-color-options" style={{ display: 'flex', alignItems: 'center', gap: 6, height: 39 }}>
                 {ACCENT_COLORS.map(({ value: c, label }) => (
                   <button
                     key={c}
@@ -196,7 +196,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
           {/* Icon selector */}
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Icône de l’instance")}</label>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="instance-icon-options" style={{ display: 'flex', gap: 8 }}>
               {ICON_OPTIONS.map((opt) => {
                 const IconComp = opt.icon;
                 const active = icon === opt.id;
@@ -224,7 +224,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
           {/* Modloader Selection */}
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>{tr("Modloader")}</label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8 }}>
+            <div className="instance-loader-options" style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8 }}>
               {LOADER_OPTIONS.map((item) => {
                 const active = loader === item.id;
                 return (
@@ -255,7 +255,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
           </div>
 
           {/* Minecraft Version + Loader Version */}
-          <div style={{ display: 'grid', gridTemplateColumns: loader === 'vanilla' ? '1fr' : '1.2fr 1fr', gap: 12 }}>
+          <div className="responsive-fields" style={{ display: 'grid', gridTemplateColumns: loader === 'vanilla' ? '1fr' : '1.2fr 1fr', gap: 12 }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'flex-start', flexDirection: 'column', gap: 7, marginBottom: 8 }}>
                 <label htmlFor="new-instance-version" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>{tr("Version de Minecraft") + " "}{loadingVersions && <RefreshCw size={11} style={{ display: 'inline' }} />}

@@ -135,7 +135,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div className="catalog-explorer" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       {/* Top Bar: Provider Switcher + Instance Target Selector */}
       <div
         className="glass-card"
@@ -209,7 +209,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
 
         {/* Target Instance Selector */}
         {category !== 'modpack' && instances.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div className="catalog-target-row" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>{tr("Installer dans :")}</span>
             <CustomSelect
               className="glass-select"
@@ -229,7 +229,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
 
       {/* Search & Filter Row */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <div style={{ position: 'relative', flex: 1, minWidth: 260 }}>
+          <div style={{ position: 'relative', flex: '1 1 260px', minWidth: 0 }}>
           <Search
             size={16}
             style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
@@ -321,7 +321,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
 
       {/* Results Grid */}
       {loading ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))', gap: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 330px), 1fr))', gap: 14 }}>
           {Array.from({ length: 6 }).map((_, idx) => (
             <div key={idx} className="glass-card" style={{ height: 155, padding: 18, opacity: 0.5 }}>
               <div style={{ display: 'flex', gap: 12 }}>
@@ -335,7 +335,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
           ))}
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))', gap: 14 }}>
           {results.map((item) => {
             const prog = catalogProgress[item.id];
             const isDownloading = prog && prog.status === 'downloading';
@@ -344,7 +344,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
             return (
               <div
                 key={`${item.provider}-${item.id}`}
-                className="glass-card glass-card-interactive"
+                className="glass-card glass-card-interactive catalog-result-card"
                 style={{
                   padding: 16,
                   display: 'flex',
@@ -440,6 +440,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
 
                 {/* Footer: Categories + Stats + Install button */}
                 <div
+                  className="catalog-result-footer"
                   style={{
                     display: 'flex',
                     alignItems: 'center',

@@ -268,7 +268,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* Action Bar */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative', flex: 1, minWidth: 220 }}>
+          <div style={{ position: 'relative', flex: '1 1 220px', minWidth: 0 }}>
             <Search
               size={15}
               style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
@@ -429,7 +429,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* Instance Header Banner */}
       <div
-        className="glass-card"
+        className="glass-card instance-detail-header"
         style={{
           padding: 20,
           background: `linear-gradient(135deg, ${instance.accentColor || '#6366f1'}22 0%, rgba(15, 20, 34, 0.72) 100%)`,
@@ -440,7 +440,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div className="instance-detail-identity" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <button className="btn btn-glass" style={{ padding: '9px 11px' }} onClick={onBack}>
             <ArrowLeft size={16} />
           </button>
@@ -495,7 +495,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="instance-detail-actions" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <button
             className="btn btn-glass"
             onClick={() => launcherBridge.openInstanceFolder(instance.id)}
@@ -628,7 +628,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           {content.worlds.length === 0 ? (
             <div className="glass-card" style={{ padding: 40, textAlign: 'center', color: 'var(--text-secondary)' }}>{tr("Aucun monde solo trouvé pour le moment. Lancez l’instance pour créer votre premier monde !")}</div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 12 }}>
               {content.worlds.map((w) => (
                 <div key={w.name} className="glass-card" style={{ padding: 14, display: 'flex', alignItems: 'center', gap: 12 }}>
                   <div
@@ -675,7 +675,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           {content.screenshots.length === 0 ? (
             <div className="glass-card" style={{ padding: 40, textAlign: 'center', color: 'var(--text-secondary)' }}>{tr("Aucune capture d’écran enregistrée dans cette instance (appuyez sur F2 en jeu).")}</div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))', gap: 14 }}>
               {content.screenshots.map((shot) => (
                 <div key={shot.fileName} className="glass-card" style={{ overflow: 'hidden' }}>
                   <img
@@ -708,7 +708,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div className="responsive-fields" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Nom de l’instance")}</label>
               <input className="glass-input" value={editName} onChange={(e) => setEditName(e.target.value)} />
@@ -722,7 +722,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           </div>
 
           {/* Version & Loader */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14 }}>
+          <div className="responsive-fields" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14 }}>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Version Minecraft")}</label>
               <CustomSelect
@@ -776,7 +776,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           </div>
 
           {/* RAM Allocation */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div className="responsive-fields" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div className="glass-card" style={{ padding: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                 <span style={{ fontSize: 12.5, fontWeight: 600 }}>{tr("RAM Minimale (-Xms)")}</span>
@@ -813,7 +813,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           </div>
 
           {/* Resolution & Fullscreen */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14, alignItems: 'end' }}>
+          <div className="responsive-fields" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14, alignItems: 'end' }}>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Largeur fenêtre (px)")}</label>
               <input
@@ -844,7 +844,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           </div>
 
           {/* Java Path & JVM Args */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div className="responsive-fields" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{tr("Exécutable Java personnalisé (laisser vide = détection auto)")}</label>
               <div style={{ display: 'flex', gap: 8 }}>
@@ -879,7 +879,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
           </div>
 
           {/* Footer actions */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--glass-border)' }}>
+          <div className="instance-settings-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--glass-border)' }}>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <RepairInstanceControl instanceId={instance.id} disabled={isRunning || isInstalling || backingUp}
                 onRepaired={() => void launcherBridge.getInitialData().then(({ instances }) => onInstancesUpdated(instances))} />

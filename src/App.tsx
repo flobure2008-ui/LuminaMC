@@ -26,6 +26,7 @@ import {
   Users,
   X,
   Maximize2,
+  Menu,
   Star,
   Activity,
   Sparkles as GuideIcon,
@@ -91,6 +92,30 @@ export const App: React.FC = () => {
     return () => document.removeEventListener('pointerdown', closeOnOutside);
   }, [instanceMenuOpen]);
   const [activeNav, setActiveNav] = useState<NavTab>('home');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.querySelector<HTMLButtonElement>('#launcher-sidebar .nav-item.active')?.focus();
+    });
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setSidebarOpen(false); menuButtonRef.current?.focus(); }
+      if (event.key === 'Tab') {
+        const controls = Array.from(document.querySelectorAll<HTMLElement>('#launcher-sidebar button:not(:disabled), #launcher-sidebar a[href], #launcher-sidebar input:not(:disabled)'));
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); menuButtonRef.current?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); menuButtonRef.current?.focus(); }
+        else if (document.activeElement === menuButtonRef.current) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
+      }
+    };
+    const desktop = window.matchMedia('(min-width: 901px)');
+    const closeOnDesktop = () => { if (desktop.matches) setSidebarOpen(false); };
+    window.addEventListener('keydown', closeOnEscape);
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => { window.cancelAnimationFrame(frame); window.removeEventListener('keydown', closeOnEscape); desktop.removeEventListener('change', closeOnDesktop); };
+  }, [sidebarOpen]);
   const [instances, setInstances] = useState<MinecraftInstance[]>([]);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('');
   const [inspectingInstanceId, setInspectingInstanceId] = useState<string | null>(null);
@@ -310,7 +335,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="app-shell" style={{ zoom: Math.max(0.85, Math.min(1.2, (settings.interfaceScale ?? 100) / 100)) }} data-density={settings.interfaceDensity || 'comfortable'} data-contrast={settings.highContrast ? 'high' : 'normal'} data-animation={settings.animationStyle || 'rise'} data-interface={settings.interfaceStyle === 'modrinth' ? 'modrinth' : settings.interfaceStyle === 'refined' ? 'refined' : 'classic'} data-accent={settings.themeAccent || 'indigo'} data-motion={settings.animationsEnabled === false ? 'reduced' : 'full'}>
+    <div className="app-shell" style={{ '--ui-scale': Math.max(0.85, Math.min(1.2, (settings.interfaceScale ?? 100) / 100)), zoom: Math.max(0.85, Math.min(1.2, (settings.interfaceScale ?? 100) / 100)) } as React.CSSProperties} data-density={settings.interfaceDensity || 'comfortable'} data-contrast={settings.highContrast ? 'high' : 'normal'} data-animation={settings.animationStyle || 'rise'} data-interface={settings.interfaceStyle === 'modrinth' ? 'modrinth' : settings.interfaceStyle === 'refined' ? 'refined' : 'classic'} data-accent={settings.themeAccent || 'indigo'} data-motion={settings.animationsEnabled === false ? 'reduced' : 'full'}>
       {/* Ambient Glassmorphism Aurora Background */}
       <div className="ambient-canvas">
         <div className="ambient-orb orb-1" />
@@ -321,7 +346,10 @@ export const App: React.FC = () => {
 
       {/* Custom Frameless Glass TitleBar */}
       <header className="titlebar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div className="titlebar-brand" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <button ref={menuButtonRef} type="button" className="responsive-menu-button btn btn-glass titlebar-no-drag"
+            aria-label={tr('Navigation')} aria-expanded={sidebarOpen} aria-controls="launcher-sidebar"
+            onClick={() => setSidebarOpen(open => !open)}><Menu size={19} /></button>
           <img
             src="./icon.svg"
             alt="LuminaMC"
@@ -336,8 +364,8 @@ export const App: React.FC = () => {
           <span className="heading-font" style={{ fontWeight: 800, fontSize: 15, letterSpacing: '0.02em' }}>
             LUMINA<span style={{ color: 'var(--accent-secondary)' }}>MC</span>
           </span>
-          <span className="glass-pill mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-            MULTIVERSION • MODRINTH & CURSEFORGE
+          <span className="glass-pill mono titlebar-tagline" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+            {tr("MULTIVERSION • MODRINTH & CURSEFORGE")}
           </span>
         </div>
 
@@ -345,7 +373,7 @@ export const App: React.FC = () => {
           {/* Active Account Pill */}
           {activeAccount && (
             <button
-              className="btn btn-glass"
+              className="btn btn-glass titlebar-account"
               style={{ padding: '4px 10px', borderRadius: 999, fontSize: 12 }}
               onClick={() => setActiveNav('accounts')}
             >
@@ -358,7 +386,7 @@ export const App: React.FC = () => {
                 alt=""
                 style={{ width: 18, height: 18, borderRadius: 4, imageRendering: 'pixelated' }}
               />
-              <span>{activeAccount.username}</span>
+              <span className="account-name">{activeAccount.username}</span>
               <span
                 style={{
                   width: 7,
@@ -399,9 +427,16 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main Workspace */}
-      <div className="workspace">
+      <div className={`workspace ${sidebarOpen ? 'sidebar-open' : ''}`}>
+        {sidebarOpen && <button type="button" className="sidebar-backdrop" aria-label={tr('Fermer la navigation')}
+          onClick={() => { setSidebarOpen(false); menuButtonRef.current?.focus(); }} />}
         {/* Left Minimalist Glass Dock */}
-        <aside className="sidebar-dock">
+        <aside id="launcher-sidebar" className="sidebar-dock" onClick={event => {
+          if ((event.target as HTMLElement).closest('.nav-item')) {
+            setSidebarOpen(false);
+            if (window.matchMedia('(max-width: 900px)').matches) menuButtonRef.current?.focus();
+          }
+        }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
             <div
               style={{
@@ -558,7 +593,7 @@ export const App: React.FC = () => {
         </aside>
 
         {/* Main Glass Stage */}
-        <main className="main-stage">
+        <main className="main-stage" inert={sidebarOpen || undefined}>
           <div className="stage-scroll">
             <div className="stage-transition" key={activeNav}>
             {/* ============================================================== */}
@@ -696,6 +731,7 @@ export const App: React.FC = () => {
 
                       {/* Right Action Box: Separate Download vs Launch */}
                       <div
+                        className="home-hero-actions"
                         style={{
                           display: 'flex',
                           flexDirection: 'column',
@@ -801,7 +837,7 @@ export const App: React.FC = () => {
                 {/* Quick Ecosystem Hub (Mods, Shaders, Texture Packs, Datapacks, Modpacks) */}
                 <div>
                   <h2 className="heading-font" style={{ fontSize: 17, fontWeight: 700, marginBottom: 12 }}>{tr("Catalogue Rapide — Modrinth & CurseForge")}</h2>
-                  <div className="home-catalog-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 12 }}>
+                  <div className="home-catalog-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 135px), 1fr))', gap: 12 }}>
                     {(
                       [
                         { id: 'mod', title: 'Mods', sub: 'Fabric, NeoForge, Forge, Quilt', icon: Box, color: '#38bdf8' },
@@ -858,7 +894,7 @@ export const App: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="home-instances-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 14 }}>
+                  <div className="home-instances-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 310px), 1fr))', gap: 14 }}>
                     {instances.map((inst) => {
                       const isSel = inst.id === activeInstance?.id;
                       const running = isInstanceRunning(inst.id);
@@ -936,6 +972,7 @@ export const App: React.FC = () => {
                           </div>
 
                           <div
+                            className="home-instance-actions"
                             style={{
                               display: 'flex',
                               alignItems: 'center',
@@ -1040,7 +1077,7 @@ export const App: React.FC = () => {
                         <h2 className="heading-font" style={{ fontSize: 22, fontWeight: 800 }}>{tr("Gestionnaire d’Instances Multiversion")}</h2>
                         <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{tr("Téléchargez d’abord une instance en 1 clic, puis lancez-la instantanément ou gérez ses Mods, Shaders, Textures et Réglages.")}</p>
                       </div>
-                      <div style={{ display: 'flex', gap: 10 }}>
+                      <div className="instance-header-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                         <button className="btn btn-glass" onClick={handleRestoreBackup}>
                           <FolderOpen size={15} />{" " + tr("Restaurer une sauvegarde")}</button>
                         <button className="btn btn-glass" onClick={handleImportModpack}>
@@ -1053,7 +1090,7 @@ export const App: React.FC = () => {
                     <InstanceOrganizer query={query} setQuery={setQuery} favorites={favoritesOnly} setFavorites={setFavoritesOnly}
                       sort={instanceSort} setSort={setInstanceSort} tag={selectedTag} setTag={setSelectedTag} instances={instances} />
                     {visibleInstances.length === 0 && <p role="status">{tr('Aucune instance ne correspond aux filtres.')}</p>}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: 16 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 330px), 1fr))', gap: 16 }}>
                       {visibleInstances.map((inst) => {
                         const running = isInstanceRunning(inst.id);
                         const installing = isInstanceInstalling(inst.id);

@@ -62,7 +62,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* Top Cards: Microsoft OAuth + Offline Account */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
+      <div className="responsive-fields" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
         {/* Microsoft OAuth Card */}
         <div
           className="glass-card"
@@ -184,7 +184,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             return (
               <div
                 key={acc.id}
-                className="glass-card"
+                className="glass-card responsive-account-row"
                 style={{
                   padding: '14px 18px',
                   display: 'flex',
