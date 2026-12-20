@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { launcherBridge } from './services/bridge';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { isElectron, launcherBridge } from './services/bridge';
 
 function updateMessage(error: unknown, fallback: string) {
   if (!(error instanceof Error)) return fallback;
@@ -14,16 +14,39 @@ function useUpdateControls() {
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
   const [downloadComplete, setDownloadComplete] = useState(false);
+  const operation = useRef(false);
 
   useEffect(() => launcherBridge.onUpdateDownloadProgress(({ percent }) => setDownloadPercent(percent)), []);
+  useEffect(() => {
+    if (!isElectron()) return;
+    let active = true;
+    const check = async () => {
+      if (operation.current) return;
+      operation.current = true;
+      setCheckingUpdates(true);
+      try {
+        const result = await launcherBridge.checkForUpdates();
+        if (active) setUpdateInfo(result);
+      } catch { /* A manual check can report network errors. */ }
+      finally {
+        operation.current = false;
+        if (active) setCheckingUpdates(false);
+      }
+    };
+    const initial = window.setTimeout(() => void check(), 3000);
+    const interval = window.setInterval(() => void check(), 6 * 60 * 60 * 1000);
+    return () => { active = false; window.clearTimeout(initial); window.clearInterval(interval); };
+  }, []);
 
   const handleCheckForUpdates = async () => {
+    if (operation.current) return;
     setUpdateError(null);
     if (updateInfo?.status === 'update-available' && updateInfo.latestVersion) {
       setConfirmDownload(true);
       return;
     }
     setCheckingUpdates(true);
+    operation.current = true;
     try {
       const result = await launcherBridge.checkForUpdates();
       setUpdateInfo(result);
@@ -31,12 +54,14 @@ function useUpdateControls() {
     } catch (error) {
       setUpdateError(updateMessage(error, 'La vérification a échoué. Réessaie plus tard.'));
     } finally {
+      operation.current = false;
       setCheckingUpdates(false);
     }
   };
 
   const handleDownloadUpdate = async () => {
-    if (!updateInfo?.latestVersion) return;
+    if (!updateInfo?.latestVersion || operation.current) return;
+    operation.current = true;
     setConfirmDownload(false);
     setDownloadingUpdate(true);
     setDownloadPercent(null);
@@ -52,6 +77,7 @@ function useUpdateControls() {
     } catch (error) {
       setUpdateError(updateMessage(error, 'Le téléchargement a échoué.'));
     } finally {
+      operation.current = false;
       setDownloadingUpdate(false);
     }
   };
