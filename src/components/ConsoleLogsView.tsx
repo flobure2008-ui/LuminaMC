@@ -100,7 +100,7 @@ export const ConsoleLogsView: React.FC<ConsoleLogsViewProps> = ({ logs, instance
             className={`btn ${autoScroll ? 'btn-primary' : 'btn-glass'}`}
             onClick={() => setAutoScroll(!autoScroll)}
           >
-            Auto-scroll
+            {tr("Auto-scroll")}
           </button>
           <button className="btn btn-glass" onClick={handleCopy}>
             <Copy size={14} /> {copied ? tr("Copié !") : tr("Copier")}

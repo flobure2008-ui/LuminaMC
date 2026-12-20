@@ -1,3 +1,4 @@
+import { LanguageFlag } from './LanguageFlag';
 import { GlassTintPicker } from './GlassTintPicker';
 import { CustomSelect } from './CustomSelect';
 import { localizeAppMessage, tr, useLocale } from '../i18n';
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import { JavaProgressEvent, JavaRuntimeInfo, LauncherSettings } from '../types/launcher';
 import { useAppUpdates } from '../AppUpdates';
+import { languageCodes, languageName, normalizeLanguage } from '../languages';
 import { launcherBridge } from '../services/bridge';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -522,9 +524,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {saveError && <p role="alert">{tr('Impossible d’enregistrer la langue choisie.')}</p>}
         </div>
         <CustomSelect id="launcher-language" className="glass-select" style={{ width: 'auto', minWidth: 130 }} value={language}
-          onChange={(event) => setLanguage(event.target.value === 'en' ? 'en' : 'fr')}>
-          <option value="fr" lang="fr">Français</option>
-          <option value="en" lang="en">English</option>
+          onChange={(event) => setLanguage(normalizeLanguage(event.target.value))}>
+          {languageCodes.map(code => <option key={code} value={code} lang={code}><LanguageFlag code={code} /> {languageName(code)}</option>)}
         </CustomSelect>
       </section>
       <section className="glass-card player-panel">

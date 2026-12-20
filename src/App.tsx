@@ -448,7 +448,7 @@ export const App: React.FC = () => {
                 textTransform: 'uppercase',
               }}
             >
-              Navigation
+              {tr('Navigation')}
             </div>
 
             <button
@@ -467,7 +467,7 @@ export const App: React.FC = () => {
               onClick={() => setActiveNav('instances')}
             >
               <Layers size={17} className="nav-icon" />
-              <span style={{ flex: 1 }}>Instances</span>
+              <span style={{ flex: 1 }}>{tr("Instances")}</span>
               <span className="glass-pill mono" style={{ padding: '1px 7px', fontSize: 10.5 }}>
                 {instances.length}
               </span>
@@ -696,14 +696,14 @@ export const App: React.FC = () => {
                             }}
                           >
                             <Box size={14} color="var(--accent-secondary)" />
-                            {activeInstance.counts?.mods ?? 0} Mods
+                            {activeInstance.counts?.mods ?? 0} {tr("Mods")}
                           </button>
                           <button
                             className="btn btn-glass"
                             onClick={() => openExplorerFor(activeInstance.id, 'shader')}
                           >
                             <Sparkles size={14} color="#f59e0b" />
-                            {activeInstance.counts?.shaders ?? 0} Shaders
+                            {activeInstance.counts?.shaders ?? 0} {tr("Shaders")}
                           </button>
                           <button
                             className="btn btn-glass"
@@ -982,9 +982,9 @@ export const App: React.FC = () => {
                             }}
                           >
                             <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', display: 'flex', gap: 8 }}>
-                              <span>{inst.counts?.mods ?? 0} mods</span>
+                              <span>{inst.counts?.mods ?? 0} {tr("mods")}</span>
                               <span>•</span>
-                              <span>{inst.counts?.shaders ?? 0} shaders</span>
+                              <span>{inst.counts?.shaders ?? 0} {tr("shaders")}</span>
                               <span>•</span>
                               <span>{(inst.maxRamMb / 1024).toFixed(1)}G</span>
                             </div>
@@ -998,7 +998,7 @@ export const App: React.FC = () => {
                                   handleStop(inst.id);
                                 }}
                               >
-                                <Square size={12} fill="currentColor" /> Stop
+                                <Square size={12} fill="currentColor" /> {tr("Stop")}
                               </button>
                             ) : installing ? (
                               <button
@@ -1177,15 +1177,15 @@ export const App: React.FC = () => {
                             >
                               <div>
                                 <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.mods ?? 0}</div>
-                                <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>Mods</div>
+                                <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>{tr("Mods")}</div>
                               </div>
                               <div>
                                 <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.shaders ?? 0}</div>
-                                <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>Shaders</div>
+                                <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>{tr("Shaders")}</div>
                               </div>
                               <div>
                                 <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.resourcepacks ?? 0}</div>
-                                <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>Textures</div>
+                                <div style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>{tr("Textures")}</div>
                               </div>
                               <div>
                                 <div style={{ fontWeight: 700, color: '#fff' }}>{inst.counts?.datapacks ?? 0}</div>

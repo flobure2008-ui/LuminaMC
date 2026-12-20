@@ -22,7 +22,7 @@ const { pipeline } = require('stream/promises');
 const { Readable, Transform } = require('stream');
 const checkForUpdates = (...args) => require('./updater.cjs').checkForUpdates(...args);
 const verifyAndRepair = (...args) => require('./instance-repair.cjs').repairInstance(...args);
-const { localizeDialog, setLauncherLanguage } = require('./locale.cjs');
+const { localizeDialog, setLauncherLanguage, normalizeLanguage } = require('./locale.cjs');
 const dialog = localizeDialog(nativeDialog);
 
 // Fix Windows Chromium disk/GPU cache lock errors ("Unable to move the cache: Accès refusé (0x5)")
@@ -513,7 +513,10 @@ ipcMain.handle('window:close', () => {
 });
 
 // App initial state & settings
-ipcMain.handle('app:getLanguage', () => loadConfig().settings?.language === 'en' ? 'en' : 'fr');
+ipcMain.handle('app:getLanguage', () => {
+  const value = loadConfig().settings?.language;
+  return normalizeLanguage(value);
+});
 ipcMain.handle('app:setLanguage', (_event, language) => setLauncherLanguage(language));
 
 ipcMain.handle('app:getInitialData', async () => {

@@ -79,7 +79,7 @@ export interface LauncherSettings {
   autoBackupsEnabled?: boolean;
   onboardingDismissed?: boolean;
   backupReminders?: boolean;
-  language?: 'fr' | 'en';
+  language?: import('../languages').Language;
   interfaceStyle?: 'classic' | 'refined' | 'modrinth';
   minRamMb: number;
   maxRamMb: number;

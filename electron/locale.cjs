@@ -1,33 +1,19 @@
-const { format } = require('node:util');
-
-const en = new Map([
-  ['Enregistrer la mise à jour LuminaMC', 'Save the LuminaMC Update'],
-  ['Installateur Windows', 'Windows Installer'],
-  ['Sélectionner un fichier', 'Select a File'],
-  ['Tous les fichiers', 'All Files'],
-  ['Sélectionner un dossier', 'Select a Folder'],
-  ['Importer un Skin Minecraft (.png)', 'Import a Minecraft Skin (.png)'],
-  ['Skin Minecraft PNG', 'Minecraft Skin PNG'],
-  ['Choisir le dossier de sauvegarde', 'Choose the Backup Folder'],
-  ['Choisir un dossier de sauvegarde LuminaMC', 'Choose a LuminaMC Backup Folder'],
-  ['Importer un Modpack (.mrpack)', 'Import a Modpack (.mrpack)'],
-  ['Modpack Modrinth (.mrpack)', 'Modrinth Modpack (.mrpack)'],
-  ['Choisir java.exe ou javaw.exe', 'Choose java.exe or javaw.exe'],
-  ['Fichiers compatibles', 'Compatible Files'],
-  ['Mods Minecraft (.jar)', 'Minecraft Mods (.jar)'],
-  ['Packs Minecraft (.zip)', 'Minecraft Packs (.zip)'],
-  ['Annuler', 'Cancel'],
-  ['Enregistrer', 'Save'],
-]);
+const dialogs = require('./dialogs.json');
+const normalizeLanguage = value => typeof value === 'string' && Object.hasOwn(dialogs, value) ? value : 'fr';
 
 let language = 'fr';
 function setLauncherLanguage(next) {
-  language = next === 'en' ? 'en' : 'fr';
+  language = normalizeLanguage(next);
 }
 
 function label(value) {
   if (language === 'fr' || typeof value !== 'string') return value;
-  return en.get(value) ?? (value.startsWith('Importer dans ') ? format('Import into %s', value.slice('Importer dans '.length)) : value);
+  const labels = dialogs[language];
+  if (Object.hasOwn(labels, value)) return labels[value];
+  if (value.startsWith('Importer dans ')) {
+    return labels['Importer dans {0}'].replace('{0}', () => value.slice('Importer dans '.length));
+  }
+  return value;
 }
 
 function localizeDialog(dialog) {
@@ -56,4 +42,4 @@ function localizeDialog(dialog) {
   });
 }
 
-module.exports = { localizeDialog, setLauncherLanguage };
+module.exports = { normalizeLanguage, localizeDialog, setLauncherLanguage };

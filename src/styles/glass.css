@@ -996,6 +996,8 @@ input[type='range']:active::-webkit-slider-thumb {
 .sidebar-dock { min-height: 0; overflow-y: auto; }
 .titlebar .responsive-menu-button, .sidebar-backdrop { display: none; }
 .titlebar-brand, .titlebar-account { min-width: 0; }
+.app-shell { direction: ltr; }
+[dir="rtl"] .stage-scroll { direction: rtl; }
 .account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
 .stage-scroll :is(input, textarea, select, .custom-select, .glass-card) { min-width: 0; }
 .stage-scroll :is(h1, h2, h3, p) { overflow-wrap: anywhere; }
@@ -1101,3 +1103,21 @@ input[type='range']:active::-webkit-slider-thumb {
 @media (prefers-reduced-motion: reduce) {
   .sidebar-dock { transition: none; }
 }
+
+/* Allow translated controls to wrap at desktop widths too. */
+.nav-item > span, .settings-tab, .stage-scroll :is(.btn, .btn-launch, .glass-pill, .segmented-tab, .skin-import-tab) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.nav-item > svg, .settings-tab > svg { flex-shrink: 0; }
+.stage-scroll :is(.glass-select, .custom-select, .player-toolbar > *, .skin-studio-content > *) {
+  min-width: 0;
+  max-width: 100%;
+}
+.skin-studio-content, .skin-import-tabs, .skin-studio-controls { min-width: 0; overflow-wrap: anywhere; }
+@media (min-width: 901px) and (max-width: 1200px) {
+  .skin-studio-content { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.custom-select-option:has(img) { justify-content: flex-start; overflow-wrap: anywhere; }
+.custom-select-option:has(img) svg { margin-inline-start: auto; }

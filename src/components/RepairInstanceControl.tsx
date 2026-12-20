@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
-import { useLocale } from '../i18n';
+import { tr, useLocale } from '../i18n';
 
 type Stage = 'metadata' | 'loader' | 'assetsIndex' | 'files' | 'natives';
 type RepairIssue = { kind: 'failed' | 'unverified'; code: string; target: string };
@@ -16,94 +16,49 @@ type RepairApi = {
   onInstanceRepairProgress(listener: (event: RepairEvent) => void): () => void;
 };
 
-const copy = {
-  fr: {
-    repair: 'Vérifier et réparer les fichiers',
-    cancel: 'Annuler la réparation',
-    canceling: 'Annulation en cours…',
-    openReport: 'Détails de la vérification',
-    furtherIssues: 'Le rapport affiche les 60 premiers éléments.',
-    counts: (c: Counts) => c.verified + ' déjà corrects · ' + c.repaired + ' réparés · ' + c.unverified + ' non vérifiés · ' + c.failed + ' en erreur',
-    phases: {
-      metadata: 'Vérification des métadonnées officielles…',
-      loader: 'Vérification du chargeur de mods…',
-      assetsIndex: 'Vérification de l’index des ressources…',
-      files: 'Vérification des fichiers Minecraft…',
-      natives: 'Vérification des bibliothèques natives…',
-    },
-    outcomes: {
-      verified: 'Tous les fichiers ciblés ont été vérifiés.',
-      incomplete: 'Vérification incomplète. Certains fichiers n’ont pas pu être vérifiés.',
-      failed: 'Réparation incomplète. Un ou plusieurs fichiers requis n’ont pas pu être vérifiés ou réparés.',
-      canceled: 'Réparation annulée. Les fichiers déjà vérifiés et réparés sont conservés.',
-    },
-    issues: {
-      busy: 'Attendez la fin de la sauvegarde, de l’installation, du jeu ou de la réparation en cours.',
-      instanceMissing: 'Instance introuvable.',
-      missingHash: 'Aucune empreinte publiée par la source officielle.',
-      missingIndex: 'L’index des ressources n’est pas disponible.',
-      nativeArchiveEmpty: 'La bibliothèque native ne contient aucun fichier DLL vérifiable.',
-      unknownNative: 'Ce fichier DLL ne correspond à aucune archive vérifiée. Il n’a pas été modifié.',
-      loaderAssociation: 'Le profil de ce chargeur n’est pas encore associé à l’instance.',
-      generatedLoaderFiles: 'Les fichiers générés par l’installateur du chargeur n’ont pas été vérifiés.',
-      unknownLoader: 'Impossible d’identifier la version exacte du chargeur. Aucune autre version n’a été installée.',
-      legacyAssetCopies: 'Les copies de ressources propres aux anciennes instances n’ont pas été modifiées ni vérifiées.',
-      checksum: 'L’empreinte officielle ne correspond pas au fichier reçu.',
-      size: 'La taille du fichier téléchargé est incorrecte.',
-      network: 'Impossible de terminer le téléchargement. Vérifiez votre connexion, puis réessayez.',
-      notFound: 'Le fichier est introuvable auprès de la source officielle.',
-      notDownloadable: 'Aucun téléchargement officiel disponible pour ce fichier.',
-      untrustedSource: 'L’adresse de téléchargement n’est pas une source officielle autorisée.',
-      unsafePath: 'Le chemin du fichier n’est pas autorisé dans le cache Minecraft.',
-      invalidMetadata: 'Les métadonnées officielles sont incomplètes ou invalides.',
-      conflictingMetadata: 'Les métadonnées officielles se contredisent pour ce fichier.',
-      filesystem: 'Impossible de lire ou d’écrire le fichier. Vérifiez les droits et l’espace disque.',
-    } as Record<string, string>,
+const repairLabels = () => ({
+  repair: tr("Vérifier et réparer les fichiers"),
+  cancel: tr("Annuler la réparation"),
+  canceling: tr("Annulation en cours…"),
+  openReport: tr("Détails de la vérification"),
+  furtherIssues: tr("Le rapport affiche les 60 premiers éléments."),
+  counts: (c: Counts) => tr("{0} déjà corrects · {1} réparés · {2} non vérifiés · {3} en erreur", c.verified, c.repaired, c.unverified, c.failed),
+  phases: {
+    metadata: tr("Vérification des métadonnées officielles…"),
+    loader: tr("Vérification du chargeur de mods…"),
+    assetsIndex: tr("Vérification de l’index des ressources…"),
+    files: tr("Vérification des fichiers Minecraft…"),
+    natives: tr("Vérification des bibliothèques natives…")
   },
-  en: {
-    repair: 'Verify and repair files',
-    cancel: 'Cancel repair',
-    canceling: 'Cancelling…',
-    openReport: 'Verification details',
-    furtherIssues: 'The report lists the first 60 items.',
-    counts: (c: Counts) => c.verified + ' already valid · ' + c.repaired + ' repaired · ' + c.unverified + ' unverified · ' + c.failed + ' failed',
-    phases: {
-      metadata: 'Checking official Minecraft metadata…',
-      loader: 'Checking the mod loader…',
-      assetsIndex: 'Checking the asset index…',
-      files: 'Checking Minecraft files…',
-      natives: 'Checking native libraries…',
-    },
-    outcomes: {
-      verified: 'All targeted files were verified.',
-      incomplete: 'Verification incomplete. Some files could not be verified.',
-      failed: 'Repair incomplete. One or more required files could not be verified or repaired.',
-      canceled: 'Repair cancelled. Verified repairs were kept.',
-    },
-    issues: {
-      busy: 'Wait for the current backup, installation, game session or repair to finish.',
-      instanceMissing: 'Instance not found.',
-      missingHash: 'The official source does not publish a file hash.',
-      missingIndex: 'The asset index is unavailable.',
-      nativeArchiveEmpty: 'The native library does not contain any verifiable DLL files.',
-      unknownNative: 'This DLL does not match any verified archive. It was not changed.',
-      loaderAssociation: 'This loader profile is not yet attached to the instance.',
-      generatedLoaderFiles: 'Files generated by the loader installer were not verified.',
-      unknownLoader: 'The exact loader version could not be confirmed. No other version was installed.',
-      legacyAssetCopies: 'Legacy asset copies inside the instance were not changed or verified.',
-      checksum: 'The downloaded file did not match the official hash.',
-      size: 'The downloaded file is the wrong size.',
-      network: 'The download could not finish. Check your connection and try again.',
-      notFound: 'The official source does not have this file.',
-      notDownloadable: 'An official download is not available for this file.',
-      untrustedSource: 'The download address is not on an approved official server.',
-      unsafePath: 'This file path is not allowed in the Minecraft cache.',
-      invalidMetadata: 'The official metadata is incomplete or invalid.',
-      conflictingMetadata: 'The official metadata disagrees about this file.',
-      filesystem: 'The file could not be read or written. Check permissions and disk space.',
-    } as Record<string, string>,
+  outcomes: {
+    verified: tr("Tous les fichiers ciblés ont été vérifiés."),
+    incomplete: tr("Vérification incomplète. Certains fichiers n’ont pas pu être vérifiés."),
+    failed: tr("Réparation incomplète. Un ou plusieurs fichiers requis n’ont pas pu être vérifiés ou réparés."),
+    canceled: tr("Réparation annulée. Les fichiers déjà vérifiés et réparés sont conservés.")
   },
-};
+  issues: {
+    busy: tr("Attendez la fin de la sauvegarde, de l’installation, du jeu ou de la réparation en cours."),
+    instanceMissing: tr("Instance introuvable."),
+    missingHash: tr("Aucune empreinte publiée par la source officielle."),
+    missingIndex: tr("L’index des ressources n’est pas disponible."),
+    nativeArchiveEmpty: tr("La bibliothèque native ne contient aucun fichier DLL vérifiable."),
+    unknownNative: tr("Ce fichier DLL ne correspond à aucune archive vérifiée. Il n’a pas été modifié."),
+    loaderAssociation: tr("Le profil de ce chargeur n’est pas encore associé à l’instance."),
+    generatedLoaderFiles: tr("Les fichiers générés par l’installateur du chargeur n’ont pas été vérifiés."),
+    unknownLoader: tr("Impossible d’identifier la version exacte du chargeur. Aucune autre version n’a été installée."),
+    legacyAssetCopies: tr("Les copies de ressources propres aux anciennes instances n’ont pas été modifiées ni vérifiées."),
+    checksum: tr("L’empreinte officielle ne correspond pas au fichier reçu."),
+    size: tr("La taille du fichier téléchargé est incorrecte."),
+    network: tr("Impossible de terminer le téléchargement. Vérifiez votre connexion, puis réessayez."),
+    notFound: tr("Le fichier est introuvable auprès de la source officielle."),
+    notDownloadable: tr("Aucun téléchargement officiel disponible pour ce fichier."),
+    untrustedSource: tr("L’adresse de téléchargement n’est pas une source officielle autorisée."),
+    unsafePath: tr("Le chemin du fichier n’est pas autorisé dans le cache Minecraft."),
+    invalidMetadata: tr("Les métadonnées officielles sont incomplètes ou invalides."),
+    conflictingMetadata: tr("Les métadonnées officielles se contredisent pour ce fichier."),
+    filesystem: tr("Impossible de lire ou d’écrire le fichier. Vérifiez les droits et l’espace disque.")
+  } as Record<string, string>
+});
 
 const empty: RepairState = { active: false, progress: null, result: null };
 const unexpected: Result = {
@@ -116,8 +71,8 @@ export function RepairInstanceControl({ instanceId, disabled = false, onRepaired
   disabled?: boolean;
   onRepaired?: () => void;
 }) {
-  const { language } = useLocale();
-  const t = language === 'en' ? copy.en : copy.fr;
+  useLocale();
+  const t = repairLabels();
   const api = window.luminaAPI as RepairApi | undefined;
   const [states, setStates] = useState<Record<string, RepairState>>({});
   const [canceling, setCanceling] = useState(false);

@@ -556,13 +556,13 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             className={`segmented-tab ${activeTab === 'mods' ? 'active' : ''}`}
             onClick={() => setActiveTab('mods')}
           >
-            <Box size={14} /> Mods ({content.mods.length})
+            <Box size={14} /> {tr("Mods (")}{content.mods.length})
           </button>
           <button
             className={`segmented-tab ${activeTab === 'shaderpacks' ? 'active' : ''}`}
             onClick={() => setActiveTab('shaderpacks')}
           >
-            <Sparkles size={14} /> Shaders ({content.shaderpacks.length})
+            <Sparkles size={14} /> {tr("Shaders (")}{content.shaderpacks.length})
           </button>
           <button
             className={`segmented-tab ${activeTab === 'resourcepacks' ? 'active' : ''}`}
@@ -715,7 +715,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Description
+                {tr("Description")}
               </label>
               <input className="glass-input" value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
             </div>

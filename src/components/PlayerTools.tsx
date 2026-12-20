@@ -1,6 +1,9 @@
+import { CustomSelect } from './CustomSelect';
+import { LanguageFlag } from './LanguageFlag';
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Check, Coffee, FolderOpen, Search, Star, Wrench, X } from 'lucide-react';
 import { tr, useLocale } from '../i18n';
+import { languageCodes, languageName, normalizeLanguage } from '../languages';
 import { launcherBridge } from '../services/bridge';
 import { CatalogProgressEvent, GameProgressEvent, GameStateEvent, JavaProgressEvent, MinecraftInstance } from '../types/launcher';
 
@@ -42,9 +45,9 @@ export function SetupGuide({ onClose, onNavigate, onCreate, hasAccount, hasInsta
       <header><div><h2 id="setup-title">{tr('Configurer LuminaMC')}</h2><p>{tr('Préparez votre première partie à votre rythme.')}</p></div>
         <button ref={closeRef} className="btn btn-glass" onClick={onClose} aria-label={tr('Fermer')}><X size={16} /></button></header>
       <div className="guide-row"><div><strong>{tr('Langue')}</strong></div>
-        <select className="glass-select" aria-label={tr('Langue du lanceur')} value={language} onChange={e => setLanguage(e.target.value === 'en' ? 'en' : 'fr')}>
-          <option value="fr">Français</option><option value="en">English</option>
-        </select></div>
+        <CustomSelect className="glass-select" aria-label={tr('Langue du lanceur')} value={language} onChange={e => setLanguage(normalizeLanguage(e.target.value))}>
+          {languageCodes.map(code => <option key={code} value={code} lang={code}><LanguageFlag code={code} /> {languageName(code)}</option>)}
+        </CustomSelect></div>
       <div className="guide-row"><div><strong>{hasAccount && <Check size={15} />} {tr('Compte')}</strong><p>{tr('Connectez un compte Microsoft ou ajoutez un profil hors ligne.')}</p></div>
         <button className="btn btn-glass" onClick={() => onNavigate('accounts')}>{tr('Gérer les comptes')}</button></div>
       <div className="guide-row"><div><strong><Coffee size={15} /> Java</strong><p role="status">{java === 'found' ? tr('Java détecté. La version requise dépend de Minecraft.') : java === 'missing' ? tr('Aucun Java détecté. Consultez le gestionnaire Java.') : java === 'error' ? tr('Détection impossible. Réessayez dans les paramètres.') : tr('Vérifiez les versions disponibles sur votre ordinateur.')}</p></div>

@@ -252,7 +252,7 @@ export const CatalogExplorerView: React.FC<CatalogExplorerViewProps> = ({
             title={tr("Filtrer automatiquement selon la version Minecraft et le Modloader de l'instance cible")}
           >
             <Filter size={14} />
-            Compatible {targetInstance.mcVersion}{' '}
+            {tr("Compatible")} {targetInstance.mcVersion}{' '}
             {category === 'mod' && targetInstance.loader !== 'vanilla'
               ? `(${targetInstance.loader.toUpperCase()})`
               : ''}

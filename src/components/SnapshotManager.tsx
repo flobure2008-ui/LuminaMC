@@ -41,7 +41,7 @@ export function SnapshotManager({ instance, onUpdated }: {
     <button type="button" className="btn btn-glass" disabled={busy} onClick={() => void create()}><Save size={15} /> {busy ? tr('Opération en cours…') : tr('Créer une sauvegarde')}</button>
     {loaded && snapshots.length === 0 && <p>{tr('Aucune sauvegarde disponible.')}</p>}
     {snapshots.map(snapshot => <div className="storage-row" key={snapshot.id}>
-      <div><strong>{new Date(snapshot.createdAt).toLocaleString(language === 'fr' ? 'fr-FR' : 'en-US')}</strong><p>{reason(snapshot.reason)}</p></div>
+      <div><strong>{new Date(snapshot.createdAt).toLocaleString(language)}</strong><p>{reason(snapshot.reason)}</p></div>
       <button type="button" className="btn btn-glass" disabled={busy} onClick={() => setSelected(snapshot)}>{tr('Restaurer')}</button>
     </div>)}
     {message && <p role="status">{message}</p>}

@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { english } from './messages.en';
+import { Language, isRtlLanguage, normalizeLanguage } from './languages';
 
-export type Language = 'fr' | 'en';
+export type { Language } from './languages';
 type Locale = {
   language: Language;
   setLanguage: (language: Language) => void;
@@ -10,7 +11,6 @@ type Locale = {
 };
 
 const languageKey = 'luminamc-language';
-const normalizeLanguage = (value: string | null): Language => value === 'en' ? 'en' : 'fr';
 
 function savedLanguage(): Language {
   try {
@@ -23,7 +23,13 @@ function savedLanguage(): Language {
   }
 }
 
-const dictionaries = { fr: new Map<string, string>(), en: new Map(Object.entries(english)) };
+const englishDictionary = new Map(Object.entries(english));
+let activeDictionary = englishDictionary;
+async function loadDictionary(code: Language): Promise<Map<string, string>> {
+  if (code === 'fr' || code === 'en') return englishDictionary;
+  const pack = await import(`./locales/${code}.json`);
+  return new Map(Object.entries(pack.default));
+}
 let currentLanguage = savedLanguage();
 const LocaleContext = createContext<Locale>({ language: currentLanguage, setLanguage: () => {}, hydrateLanguage: () => {}, saveError: false });
 
@@ -33,61 +39,68 @@ export function useLocale() {
 
 export function LocaleProvider({ children }: { children: React.ReactNode }) {
   const [language, updateLanguage] = useState<Language>(savedLanguage);
-  const [ready, setReady] = useState(() => !window.luminaAPI?.getLanguage);
+  const [ready, setReady] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const changeCounter = useRef(0);
 
-  const update = (value: Language) => {
-    currentLanguage = value;
-    updateLanguage(value);
+  const switchLanguage = async (next: Language, attempt: number) => {
+    try {
+      const messages = await loadDictionary(next);
+      if (attempt !== changeCounter.current) return false;
+      activeDictionary = messages;
+      currentLanguage = next;
+      updateLanguage(next);
+      setSaveError(false);
+      return true;
+    } catch {
+      if (attempt === changeCounter.current) setSaveError(true);
+      return false;
+    }
   };
 
   const hydrateLanguage = (value: unknown) => {
-    if (window.luminaAPI?.saveSettings && changeCounter.current === 0) {
-      update(value === 'en' ? 'en' : 'fr');
+    const next = normalizeLanguage(value);
+    if (window.luminaAPI?.saveSettings && changeCounter.current === 0 && currentLanguage !== next) {
+      void switchLanguage(next, 0);
     }
   };
 
-  const setLanguage = (value: Language) => {
+  const setLanguage = async (value: Language) => {
     const next = normalizeLanguage(value);
     const attempt = ++changeCounter.current;
-    update(next);
-    setSaveError(false);
-    if (window.luminaAPI?.saveSettings) {
-      void window.luminaAPI.saveSettings({ language: next }).catch(() => {
-        if (attempt === changeCounter.current) setSaveError(true);
-      });
-      return;
-    }
+    // Persist immediately, even if the user closes while the language pack loads.
+    const loading = switchLanguage(next, attempt);
     try {
-      window.localStorage.setItem(languageKey, next);
+      if (window.luminaAPI?.saveSettings) await window.luminaAPI.saveSettings({ language: next });
+      else window.localStorage.setItem(languageKey, next);
     } catch {
-      setSaveError(true);
+      await loading;
+      if (attempt === changeCounter.current) setSaveError(true);
     }
   };
 
   useEffect(() => {
-    const getLanguage = window.luminaAPI?.getLanguage;
-    if (!getLanguage) return;
     let active = true;
-    const apply = (value: unknown) => {
+    const apply = async (value: unknown) => {
       if (!active) return;
       active = false;
-      const next = value === 'en' ? 'en' : 'fr';
-      document.documentElement.lang = next;
-      currentLanguage = next;
-      updateLanguage(next);
+      if (!await switchLanguage(normalizeLanguage(value), 0)) {
+        currentLanguage = 'fr';
+        updateLanguage('fr');
+      }
       setReady(true);
     };
-    void Promise.resolve(getLanguage()).then(apply, () => apply('fr'));
-    const fallback = window.setTimeout(() => apply('fr'), 1500);
+    const getLanguage = window.luminaAPI?.getLanguage;
+    void Promise.resolve(getLanguage ? getLanguage() : savedLanguage()).then(apply, () => apply('fr'));
+    const fallback = window.setTimeout(() => void apply('fr'), 1500);
     return () => { active = false; window.clearTimeout(fallback); };
   }, []);
 
   useEffect(() => {
     if (!ready) return;
     document.documentElement.lang = language;
-    document.title = language === 'en' ? 'LuminaMC — Minecraft Launcher' : 'LuminaMC — Lanceur Minecraft';
+    document.documentElement.dir = isRtlLanguage(language) ? 'rtl' : 'ltr';
+    document.title = 'LuminaMC — ' + tr('Lanceur Minecraft');
     void Promise.resolve(window.luminaAPI?.setLanguage?.(language)).catch(() => undefined);
   }, [language, ready]);
 
@@ -101,12 +114,12 @@ const substitute = (pattern: string, values: readonly unknown[]) =>
   pattern.replace(/\{(\d+)\}/g, (_match, i: string) => String(values[Number(i)] ?? ''));
 
 export function tr(source: string, ...values: unknown[]): string {
-  const text = dictionaries[currentLanguage].get(source) ?? source;
+  const text = currentLanguage === 'fr' ? source : activeDictionary.get(source) ?? englishDictionary.get(source) ?? source;
   return values.length ? substitute(text, values) : text;
 }
 
 const regexEscape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const messageTemplates = [...dictionaries.en.keys()].flatMap((key) => {
+const messageTemplates = [...englishDictionary.keys()].flatMap((key) => {
   const pieces = key.split(/\{(\d+)\}/g);
   if (pieces.length === 1) return [];
   const args = pieces.filter((_piece, i) => i % 2).map(Number);
@@ -120,7 +133,7 @@ export function localizeAppMessage(message: string): string {
   const cleaned = message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
   const value = cleaned.trim();
   if (currentLanguage === 'fr') return value;
-  const exact = dictionaries.en.get(value);
+  const exact = activeDictionary.get(value) ?? englishDictionary.get(value);
   if (exact !== undefined) return exact;
   for (const template of messageTemplates) {
     const match = template.matcher.exec(value);

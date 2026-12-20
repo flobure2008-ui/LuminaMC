@@ -306,7 +306,7 @@ export const CreateInstanceModal: React.FC<CreateInstanceModalProps> = ({ onClos
             {loader !== 'vanilla' && (
               <div>
                 <label htmlFor="new-instance-loader-version" style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                  Version {loader.toUpperCase()}
+                  {tr("Version")} {loader.toUpperCase()}
                 </label>
                 <CustomSelect
                   id="new-instance-loader-version"
