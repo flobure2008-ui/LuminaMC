@@ -46,6 +46,7 @@ import {
 import { RepairInstanceControl } from './components/RepairInstanceControl';
 import { ActivityView, InstanceOrganizer, InstanceStorage, readinessMessage, SetupGuide } from './components/PlayerTools';
 import { launcherBridge } from './services/bridge';
+import { TitlebarTools } from './components/TitlebarTools';
 const SkinManagerView = lazy(() =>
   import('./components/SkinManagerView').then((module) => ({ default: module.SkinManagerView }))
 );
@@ -370,6 +371,7 @@ export const App: React.FC = () => {
         </div>
 
         <div className="titlebar-no-drag" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <TitlebarTools />
           {/* Active Account Pill */}
           {activeAccount && (
             <button
